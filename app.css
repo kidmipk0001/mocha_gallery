@@ -365,7 +365,7 @@ img { -webkit-user-drag: none; }
 
 /* ───────── Context popover ───────── */
 .sheet-backdrop {
-  position: fixed; inset: 0; z-index: 90;
+  position: fixed; inset: 0; z-index: 180;
   background: rgba(0, 0, 0, 0.68); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   display: none; align-items: flex-end; justify-content: center;
 }

@@ -168,9 +168,8 @@
     async login(prompt) {
       const cid = CFG.clientId;
       if (!cid) throw new Error('client_id_missing');
-      await this.waitGis();
       if (this.pending) return this.pending;
-      this.pending = new Promise((resolve, reject) => {
+      const run = () => new Promise((resolve, reject) => {
         let settled = false;
         const done = (fn, v) => { if (settled) return; settled = true; Auth.pending = null; fn(v); };
         try {
@@ -189,6 +188,12 @@
           client.requestAccessToken({ prompt: prompt || '' });
         } catch (e) { done(reject, e); }
       });
+      if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+        this.pending = run();
+        return this.pending;
+      }
+      await this.waitGis();
+      this.pending = run();
       return this.pending;
     },
   };
@@ -601,17 +606,32 @@
   }
 
   async function doLogin() {
-    if (!CFG.clientId) { showGate('setup'); openSheet('settingsSheet'); return; }
+    if (!CFG.clientId) {
+      const inp = $('clientIdInput');
+      if (inp && inp.value.trim()) {
+        CFG.clientId = inp.value.trim();
+        Auth.invalidate();
+        updateAuthUI();
+      } else {
+        showGate('setup');
+        openSheet('settingsSheet');
+        toast('먼저 OAuth 클라이언트 ID를 붙여넣어 주세요!', 2800);
+        if (inp) setTimeout(() => inp.focus(), 120);
+        return;
+      }
+    }
     try {
+      toast('Google 로그인 창 여는 중…', 1800);
       if (gateState.mode === 'auth' || gateState.mode === 'error') showGate('loading', 'Google 계정에 연결하는 중…');
       await Auth.login('');
       updateAuthUI();
       await startApp();
     } catch (e) {
       const m = e && e.message ? e.message : 'login_error';
-      if (m === 'access_denied') { showGate('auth', '로그인이 취소됐어요. 다시 시도해 주세요.'); toast('로그인이 취소됐어요'); }
+      if (m === 'access_denied' || m === 'popup_closed') { showGate('auth', '로그인이 취소됐어요. 다시 시도해 주세요.'); toast('로그인이 취소됐어요'); }
+      else if (m === 'popup_failed_to_open') { showGate('auth', '브라우저가 로그인 팝업을 막았어요. 팝업 허용 후 다시 눌러 주세요.'); toast('팝업 차단됨 — 허용 후 다시 시도', 3500); }
       else if (m === 'gis_load_failed') { showGate('error', 'Google 로그인 스크립트를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); }
-      else showGate('error', '로그인에 실패했어요: ' + m);
+      else { showGate('error', '로그인에 실패했어요: ' + m); toast('로그인 오류: ' + m, 3500); }
       updateAuthUI();
     }
   }
@@ -2143,7 +2163,21 @@
       toast(v ? '클라이언트 ID 저장 완료 — Google 로그인을 눌러 주세요' : '클라이언트 ID를 비웠어요', 2600);
       if (!Index.manifest) showGate('auth');
     };
-    $('loginBtn').onclick = () => { closeSheet('settingsSheet'); doLogin(); };
+    $('loginBtn').onclick = () => {
+      const inp = $('clientIdInput');
+      if (inp && inp.value.trim() && inp.value.trim() !== CFG.clientId) {
+        CFG.clientId = inp.value.trim();
+        Auth.invalidate();
+        updateAuthUI();
+      }
+      if (!CFG.clientId) {
+        toast('먼저 위 칸에 클라이언트 ID를 붙여넣어 주세요!', 2800);
+        if (inp) inp.focus();
+        return;
+      }
+      closeSheet('settingsSheet');
+      doLogin();
+    };
     $('logoutBtn').onclick = () => { Auth.invalidate(); updateAuthUI(); if (Index.manifest) { showGate('auth'); } else { toast('로그아웃했어요'); } };
     $('copyOrigin').onclick = async () => {
       const txt = window.location.origin;

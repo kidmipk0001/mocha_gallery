@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.0.5">
+<link rel="stylesheet" href="app.css?v=1.0.6">
 </head>
 <body>
 
@@ -194,7 +194,7 @@
         <button class="set-btn" id="logoutBtn" type="button">로그아웃</button>
         <button class="set-btn" id="installBtn" type="button" style="display:none;">앱으로 설치</button>
       </div>
-      <p class="set-note">읽기 전용 권한(drive.readonly)만 요청해요. 토큰은 이 탭의 세션에만 보관하고 서버로 보내지 않아요.</p>
+      <p class="set-note">읽기 전용 권한(drive.readonly)만 요청해요. 토큰은 이 기기(localStorage)에 저장돼 앱을 껐다 켜도 최대 1시간(Google 보안 한도) 자동 유지되고, 다른 서버로 보내지 않아요.</p>
     </div>
 
     <div class="set-sec">
@@ -336,6 +336,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.0.5" defer></script>
+<script src="app.js?v=1.0.6" defer></script>
 </body>
 </html>

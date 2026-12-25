@@ -1,6 +1,6 @@
 /* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here) */
-const VERSION = 'mg-pwa-v1.0.5';
-const SHELL = ['./', './index.html', './app.css?v=1.0.5', './app.js?v=1.0.5', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const VERSION = 'mg-pwa-v1.0.6';
+const SHELL = ['./', './index.html', './app.css?v=1.0.6', './app.js?v=1.0.6', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {

@@ -146,12 +146,20 @@
     token: '', exp: 0, email: '', pending: null,
     restore() {
       try {
-        const s = JSON.parse(sessionStorage.getItem(LS.token) || 'null');
+        const s = JSON.parse(localStorage.getItem(LS.token) || sessionStorage.getItem(LS.token) || 'null');
         if (s && s.token && s.exp && s.exp > Date.now() + 5000) { this.token = s.token; this.exp = s.exp; }
       } catch (_) {}
     },
-    persist() { try { sessionStorage.setItem(LS.token, JSON.stringify({ token: this.token, exp: this.exp })); } catch (_) {} },
-    invalidate() { this.token = ''; this.exp = 0; this.email = ''; try { sessionStorage.removeItem(LS.token); } catch (_) {} },
+    persist() {
+      try {
+        localStorage.setItem(LS.token, JSON.stringify({ token: this.token, exp: this.exp }));
+        sessionStorage.removeItem(LS.token);
+      } catch (_) {}
+    },
+    invalidate() {
+      this.token = ''; this.exp = 0; this.email = '';
+      try { localStorage.removeItem(LS.token); sessionStorage.removeItem(LS.token); } catch (_) {}
+    },
     valid() { return !!this.token && Date.now() < this.exp - 20000; },
     async ensure() { if (!this.valid()) throw new AuthError('로그인이 필요해요'); return this.token; },
     waitGis(timeout) {
@@ -578,7 +586,7 @@
       sub.innerHTML = msg ? escapeHtml(msg) : 'Google 계정으로 로그인하면<br>비공개 인덱스와 사진을 불러와요.';
       primary.textContent = 'Google 로그인';
       settings.textContent = '설정 · 클라이언트 ID 변경';
-      note.textContent = '읽기 전용 권한만 요청해요. 로그인 토큰은 이 탭을 닫으면 사라져요.';
+      note.textContent = '읽기 전용 권한만 요청해요. 앱을 껐다 켜도 최대 1시간(Google 토큰 한도) 동안 자동 유지돼요.';
     } else if (mode === 'loading') {
       sub.innerHTML = escapeHtml(msg || '드라이브에서 비공개 인덱스를 불러오는 중…');
       primary.classList.add('hidden'); settings.classList.add('hidden'); prog.classList.remove('hidden');

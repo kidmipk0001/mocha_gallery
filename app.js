@@ -1979,7 +1979,12 @@
   }
 
   /* ───────────────────────────── sheets ───────────────────────────── */
-  function openSheet(id) { $(id).classList.add('open'); }
+  function openSheet(id) {
+    const el = $(id);
+    if (!el) return;
+    if (id === 'settingsSheet' || id === 'statsSheet' || id === 'changelogSheet') el.style.zIndex = '180';
+    el.classList.add('open');
+  }
   function closeSheet(id) { $(id).classList.remove('open'); }
   function closeAllSheets() { qsa('.sheet-backdrop.open').forEach((el) => el.classList.remove('open')); }
 

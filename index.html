@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.0.2">
+<link rel="stylesheet" href="app.css?v=1.0.3">
 </head>
 <body>
 
@@ -179,7 +179,7 @@
 </div>
 
 <!-- Settings sheet -->
-<div class="sheet-backdrop" id="settingsSheet">
+<div class="sheet-backdrop" id="settingsSheet" style="z-index:180">
   <div class="sheet">
     <div class="sheet-hdr">
       <div class="sheet-title">설정</div>
@@ -259,7 +259,7 @@
 </div>
 
 <!-- Changelog sheet -->
-<div class="sheet-backdrop" id="changelogSheet">
+<div class="sheet-backdrop" id="changelogSheet" style="z-index:180">
   <div class="sheet">
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
@@ -336,6 +336,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js" defer></script>
+<script src="app.js?v=1.0.3" defer></script>
 </body>
 </html>

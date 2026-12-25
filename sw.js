@@ -1,6 +1,6 @@
 /* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here) */
-const VERSION = 'mg-pwa-v1.0.2';
-const SHELL = ['./', './index.html', './app.css?v=1.0.2', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const VERSION = 'mg-pwa-v1.0.3';
+const SHELL = ['./', './index.html', './app.css?v=1.0.3', './app.js?v=1.0.3', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -55,13 +55,13 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith((async () => {
     const cache = await caches.open(VERSION);
-    const cached = await cache.match(req);
-    const net = fetch(req).then((res) => {
-      if (res && res.ok) cache.put(req, res.clone()).catch(() => {});
-      return res;
-    }).catch(() => null);
-    if (cached) return cached;
-    const res = await net;
-    return res || new Response('', { status: 504 });
+    try {
+      const fresh = await fetch(req, { cache: 'no-store' });
+      if (fresh && fresh.ok) cache.put(req, fresh.clone()).catch(() => {});
+      return fresh;
+    } catch (_) {
+      const cached = await cache.match(req);
+      return cached || new Response('', { status: 504 });
+    }
   })());
 });

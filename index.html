@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.1.0">
+<link rel="stylesheet" href="app.css?v=1.2.0">
 </head>
 <body>
 
@@ -40,7 +40,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.1</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.2</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -245,7 +245,7 @@
 </div>
 
 <!-- Stats sheet -->
-<div class="sheet-backdrop" id="statsSheet">
+<div class="sheet-backdrop" id="statsSheet" style="z-index:180">
   <div class="sheet">
     <div class="sheet-hdr">
       <div class="sheet-title">아카이브 통계</div>
@@ -264,6 +264,16 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.2 <span class="ver-pill" style="margin-left:4px;">UI/UX 정밀 개편</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>이중 하단 여백 제거</b>: 그리드·앨범 하단 빈 공간을 깔끔하게 정돈.</li>
+        <li><b>4·5열 타일 충돌 해결</b>: 하트 배지를 우상단으로 옮기고 4열 축소 · 5열 숨김 처리.</li>
+        <li><b>톱바 · 히어로 반응형 개선</b>: 톱니 아이콘 정중앙 정렬 + 긴 그룹명 한 줄 말줄임.</li>
+        <li><b>로그인 유지</b>: <code>localStorage</code>로 앱 재시작 후에도 최대 1시간 자동 유지.</li>
+        <li><b>Android 스크롤 & 팝업 안정화</b>: <code>overflow-x: clip</code>, 동기 OAuth 호출, 네트워크 우선 서비스 워커.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.0 <span class="ver-pill" style="margin-left:4px;">PWA 첫 출시</span></div>
@@ -336,6 +346,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.1.0" defer></script>
+<script src="app.js?v=1.2.0" defer></script>
 </body>
 </html>

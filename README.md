@@ -47,6 +47,8 @@ Google 로그인(`drive.readonly` 읽기 전용) 후, 앱이 내 드라이브의
 | `DEPLOY_GUIDE.md` | 배포 + Google Cloud OAuth 클라이언트 ID 1회 설정 안내 |
 | `data/` (커밋 금지) | 비공개 인덱스(manifest + 청크). Drive `앱인덱스` 폴더에만 업로드 |
 
+> **업데이트할 때**: `app.js`/`app.css`를 고치면 `index.html`·`sw.js`의 쿼리(`?v=…`)와 `sw.js`의 `VERSION`을 꼭 같이 올려요. GitHub Pages CDN 캐시(약 10분) 때문에 같은 주소로는 잔은 파일이 잠시 계속 내려올 수 있어요. v1.4.0 안에서의 CSS/JS 보정은 `&b=2` 쿼리로 캐시를 무효화했어요.
+
 ## 인덱스 데이터 형식
 
 `manifest.json`

@@ -1849,6 +1849,7 @@
     if (state.tab !== 'library') { state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library'); }
     if (state.selectMode) exitSelect(true);
     state.searchMode = true; state.q = q; state.col = ''; state.grp = ''; state.mem = '';
+    state.contextKey = ''; // search results are not a library context — force a clean reload when leaving search
     // searching from Home / Albums / Collections / Hearts covers every kind (no stale photo-only filter)
     if (!state.preSearch || state.preSearch.tab !== 'library') { state.kind = ''; syncKindSeg(); }
     const runId = ++state.searchRun;

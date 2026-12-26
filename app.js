@@ -1015,17 +1015,20 @@
     const m = manifestRef();
     if (!m) return;
     const q = state.searchMode ? state.q.trim().toLowerCase() : '';
-    const hideV1 = state.hideV1 && state.ver !== 'v1' && state.col !== 'made_v1';
-    const src = state.src;
+    const favMode = state.tab === 'favs';
+    const hideV1 = !favMode && state.hideV1 && state.ver !== 'v1' && state.col !== 'made_v1';
+    const src = favMode ? '' : state.src;
     const arr = [];
     const base = state.base;
     for (let i = 0; i < base.length; i++) {
       const it = base[i];
-      if (state.col && it.col !== state.col) continue;
-      if (state.grp && it.grp !== state.grp) continue;
-      if (state.mem && it.mem !== state.mem) continue;
+      if (!favMode) {
+        if (state.col && it.col !== state.col) continue;
+        if (state.grp && it.grp !== state.grp) continue;
+        if (state.mem && it.mem !== state.mem) continue;
+        if (state.ver && it.ver !== state.ver) continue;
+      }
       if (state.kind && it.kind !== state.kind) continue;
-      if (state.ver && it.ver !== state.ver) continue;
       if (hideV1 && it.ver === 'v1') continue;
       if (src && classifySource(it.name) !== src) continue;
       if (q) {
@@ -1652,6 +1655,11 @@
     opts = opts || {};
     if (state.selectMode) exitSelect(true);
     if (state.searchMode) exitSearchMode(false);
+    if (state.tab === 'favs') {
+      if (state.favPrevKind != null) state.kind = state.favPrevKind;
+      state.favPrevKind = null;
+      syncKindSeg();
+    }
     state.tab = 'home';
     setActiveDock('home');
     showView('home', !!opts.animate);
@@ -1672,6 +1680,12 @@
 
   function switchTab(tab) {
     if (state.selectMode) exitSelect(true);
+    if (state.tab === 'favs' && tab !== 'favs') {
+      // leaving hearts: restore the library kind filter that was active before
+      if (state.favPrevKind != null) state.kind = state.favPrevKind;
+      state.favPrevKind = null;
+      syncKindSeg();
+    }
     if (tab === 'home') {
       if (state.searchMode) exitSearchMode(false);
       goHome({ animate: false });
@@ -1687,9 +1701,12 @@
     }
     if (tab === 'favs') {
       if (state.searchMode) exitSearchMode(false);
+      if (state.tab !== 'favs') state.favPrevKind = state.kind;
       state.tab = 'favs'; setActiveDock('favs'); showView('library');
       $('searchWrap').classList.remove('open'); syncSearchClear();
       $('searchInput').value = '';
+      // hearts are archive-wide: recompute() ignores group/member/source/version in favs mode, default to all kinds
+      state.kind = ''; syncKindSeg();
       setDeckMode('favs');
       window.scrollTo(0, 0);
       ensureContext();
@@ -1814,6 +1831,10 @@
       state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
       state.contextKey = '';
       syncKindSeg(); syncV1Toggle(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
+      if (pre.tab === 'albums') { switchTab('albums'); return; }
+      if (pre.tab === 'collections') { switchTab('collections'); return; }
+      if (pre.tab === 'favs') { switchTab('favs'); return; }
+      state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library');
       ensureContext();
       return;
     }

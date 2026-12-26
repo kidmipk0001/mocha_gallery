@@ -667,9 +667,10 @@ body.banner-on .lb-top { padding-top: calc(56px + var(--safe-t)); }
 .quick-card.wide { grid-column: span 2; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
 .quick-card.wide .qc-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 @media (min-width: 640px) { .quick-card.wide { grid-column: auto; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 5px; } }
+.quick-card .qc-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: 100%; }
 .quick-card .qc-ico { width: 30px; height: 30px; flex-shrink: 0; border-radius: 10px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.1); }
 .quick-card .qc-ico .glyph { width: 17px; height: 17px; }
-.quick-card .qc-name { font-size: 11px; font-weight: 800; color: var(--text); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.quick-card .qc-name { font-size: 11px; font-weight: 800; color: var(--text); line-height: 1.18; white-space: normal; word-break: keep-all; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; max-width: 100%; }
 .quick-card .qc-cnt { font-size: 13.5px; font-weight: 800; color: var(--text-2); line-height: 1; }
 .quick-card.accent-blue .qc-ico { background: rgba(10, 132, 255, 0.24); color: #64b5ff; }
 .quick-card.accent-pink .qc-ico { background: rgba(255, 55, 95, 0.22); color: #ff6b8b; }
@@ -694,10 +695,10 @@ body.banner-on .lb-top { padding-top: calc(56px + var(--safe-t)); }
 .group-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 18%; opacity: 0; transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
 .group-card img.loaded { opacity: 1; }
 .group-card .gc-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.02) 0%, rgba(0, 0, 0, 0.3) 50%, rgba(0, 0, 0, 0.88) 100%); }
-.group-card .gc-meta { position: absolute; inset: auto 0 0 0; padding: 11px 12px 12px; color: #fff; z-index: 1; }
-.group-card .gc-name { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.group-card .gc-cnt { font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.92); margin-top: 2px; }
-.group-card .gc-break { font-size: 10px; color: rgba(255, 255, 255, 0.66); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-card .gc-meta { position: absolute; inset: auto 0 0 0; padding: 11px 12px 12px; color: #fff; z-index: 1; display: block; }
+.group-card .gc-name { display: block; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-card .gc-cnt { display: block; font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.92); margin-top: 2px; }
+.group-card .gc-break { display: block; font-size: 10px; color: rgba(255, 255, 255, 0.66); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Home first-entry stagger (only hero, quick cards and the top group cards) */
 @keyframes homeIn { 0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.98); } 100% { opacity: 1; transform: none; } }

@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.2.1">
+<link rel="stylesheet" href="app.css?v=1.3.0">
 </head>
 <body>
 
@@ -40,7 +40,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.2.1</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.3.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -135,8 +135,8 @@
 
 <div class="sel-bar" id="selBar">
   <span class="mono-num" id="selCount">0장 선택</span>
-  <button class="pill-btn primary" id="selSave" type="button">저장</button>
-  <button class="pill-btn" id="selDir" type="button" style="display:none;">폴더</button>
+  <button class="pill-btn primary" id="selSave" type="button" title="파일명 앞에 [그룹_멤버]_ 자동 접두사로 저장">저장</button>
+  <button class="pill-btn" id="selDir" type="button" style="display:none;" title="폴더 선택 → 그룹/멤버/ 하위 폴더로 자동 분류 저장">폴더</button>
   <button class="pill-btn" id="selHeart" type="button">하트</button>
   <button class="pill-btn" id="selCancel" type="button">취소</button>
 </div>
@@ -266,6 +266,14 @@
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
     </div>
     <div class="set-sec">
+      <div class="set-h">v1.3 <span class="ver-pill" style="margin-left:4px;">폴더 자동 분류 · 파일명 접두사</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>폴더 자동 분류 저장</b>: PC Chrome 등 <code>showDirectoryPicker</code> 지원 기기에서 <b>폴더</b> 버튼을 누르면 선택한 폴더 안에 <code>그룹/멤버/</code> 하위 폴더를 만들어 원본을 자동 정리 저장.</li>
+        <li><b>파일명 자동 접두사</b>: 저장 파일명 앞에 <code>[그룹_멤버]_</code> 가 없으면 자동으로 붙이고, 이미 붙어 있으면 중복해서 붙이지 않음.</li>
+        <li><b>미지원 기기 안내</b>: 폴더 선택을 지원하지 않는 기기(Android Chrome 등)는 기존처럼 다운로드 폴더에 저장하며 안내 토스트를 표시.</li>
+      </ul>
+    </div>
+    <div class="set-sec">
       <div class="set-h">v1.2 <span class="ver-pill" style="margin-left:4px;">UI/UX 정밀 개편</span></div>
       <ul class="steps" style="margin-top:4px;">
         <li><b>이중 하단 여백 제거</b>: 그리드·앨범 하단 빈 공간을 깔끔하게 정돈.</li>
@@ -346,6 +354,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.2.1" defer></script>
+<script src="app.js?v=1.3.0" defer></script>
 </body>
 </html>

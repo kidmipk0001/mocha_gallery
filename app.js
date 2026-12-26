@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.3
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly).
  * - Direct Drive API v3 access: thumbnails via files.list(thumbnailLink), originals via files.get?alt=media.
@@ -36,7 +36,7 @@
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.3.0';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   const MAX_INLINE_BYTES = 80 * 1024 * 1024; // videos larger than 80MB open in Drive instead of in-app blob
@@ -1581,6 +1581,22 @@
     $('selCount').textContent = `${state.selected.size}장 선택`;
   }
 
+  /* v1.3: folder auto-classify (그룹/멤버/) + [그룹_멤버]_ filename prefix */
+  const HAS_DIR_PICKER = typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+
+  function safeSeg(s, fallback) {
+    const v = String(s == null ? '' : s).replace(/[\\/:*?"<>|]/g, '_').replace(/^[\s.]+|[\s.]+$/g, '').trim();
+    return v || fallback;
+  }
+
+  function classSegsFor(it) {
+    return [safeSeg(it && it.grp, '미분류'), safeSeg(it && it.mem, '미분류')];
+  }
+
+  function classTagFor(it) {
+    return '[' + classSegsFor(it).join('_') + ']_';
+  }
+
   function filenameFor(it, blob) {
     let name = String(it.name || ('mocha_' + it.id)).replace(/[\\/:*?"<>|]/g, '_');
     if (!extOf(name)) {
@@ -1588,6 +1604,10 @@
       const ext = t.indexOf('png') >= 0 ? 'png' : t.indexOf('webp') >= 0 ? 'webp' : t.indexOf('gif') >= 0 ? 'gif' : t.indexOf('mp4') >= 0 ? 'mp4' : t.indexOf('webm') >= 0 ? 'webm' : 'jpg';
       name += '.' + ext;
     }
+    // [그룹_멤버]_ 접두사가 없으면 붙이고, 이미 같은 접두사가 반복돼 있으면 하나만 남긴다.
+    const tag = classTagFor(it);
+    while (name.indexOf(tag + tag) === 0) name = name.slice(tag.length);
+    if (name.indexOf(tag) !== 0) name = tag + name;
     return name;
   }
 
@@ -1639,7 +1659,10 @@
     $('dlStop').style.display = ''; $('dlClose').style.display = 'none';
     $('dlFill').style.width = '0%';
     dlUI(`0/${DL.total} 저장 중 · 실패 0`, '');
-    toast(mode === 'dir' ? '선택한 폴더에 원본을 저장해요' : 'Chrome이 여러 파일 다운로드를 물으면 [허용]을 눌러 주세요', 3600);
+    toast(mode === 'dir'
+      ? '그룹/멤버/ 하위 폴더를 자동으로 만들어 저장해요'
+      : (HAS_DIR_PICKER ? 'Chrome이 여러 파일 다운로드를 물으면 [허용]을 눌러 주세요'
+        : '이 기기는 폴더 자동 분류를 지원하지 않아요 · [그룹_멤버]_ 이름으로 다운로드 폴더에 저장해요'), 3800);
     for (let i = 0; i < items.length; i++) {
       if (DL.cancel) break;
       const it = items[i];
@@ -1657,7 +1680,10 @@
         if (seq !== DL.seq) return;
         const fname = filenameFor(it, blob);
         if (mode === 'dir' && dirHandle) {
-          const fh = await dirHandle.getFileHandle(fname, { create: true });
+          const segs = classSegsFor(it);
+          const gDir = await dirHandle.getDirectoryHandle(segs[0], { create: true });
+          const mDir = await gDir.getDirectoryHandle(segs[1], { create: true });
+          const fh = await mDir.getFileHandle(fname, { create: true });
           const w = await fh.createWritable();
           await w.write(blob); await w.close();
         } else {
@@ -1677,7 +1703,7 @@
     if (seq !== DL.seq) return;
     DL.running = false;
     const msg = DL.cancel ? `중단됨 · 저장 ${DL.done}장 · 실패 ${DL.fail}장` : `저장 완료 ${DL.done}장` + (DL.fail ? ` · 실패 ${DL.fail}장` : '');
-    dlUI(msg, mode === 'dir' ? '폴더 저장이 끝났어요' : 'Download 폴더 → 삼성 갤러리에 자동으로 보여요');
+    dlUI(msg, mode === 'dir' ? '그룹/멤버/ 폴더에 자동 분류 저장 완료' : 'Download 폴더 → 삼성 갤러리에 자동으로 보여요');
     $('dlFill').style.width = DL.cancel ? $('dlFill').style.width : '100%';
     $('dlStop').style.display = 'none'; $('dlClose').style.display = '';
     toast(msg, 2800);
@@ -2142,6 +2168,8 @@
           startBatch(picked, 'dir', dir);
         } catch (e) { if (e && e.name !== 'AbortError') toast('폴더를 열지 못했어요'); }
       };
+    } else {
+      $('selDir').style.display = 'none';
     }
     $('selHeart').onclick = () => {
       const picked = state.list.filter((it) => state.selected.has(it.id));

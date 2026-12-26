@@ -1,10 +1,11 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.3
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.4.0
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly).
  * - Direct Drive API v3 access: thumbnails via files.list(thumbnailLink), originals via files.get?alt=media.
  * - Chrome Android friendly: individual original downloads to Download/, real GIF/WebP/MP4 playback,
  *   back-swipe guard, IndexedDB cache for index chunks + thumbnail URLs.
+ * - v1.4: Home landing screen, one-tap reconnect banner with login_hint, service worker auto-update.
  */
 (function () {
   'use strict';
@@ -36,7 +37,7 @@
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   const MAX_INLINE_BYTES = 80 * 1024 * 1024; // videos larger than 80MB open in Drive instead of in-app blob
@@ -50,8 +51,8 @@
     prefs: 'mocha.prefs.v1',
     favs: 'mocha.favs.v1',
     hero: 'mocha.hero.v1',
-    lastView: 'mocha.lastView.v1',
     token: 'mocha.token.v1',
+    loginHint: 'mocha.loginHint.v1',
   };
 
   /* ───────────────────────────── storage (localStorage) ───────────────────────────── */
@@ -64,6 +65,8 @@
     set autoFolderId(v) { try { v ? localStorage.setItem(LS.autoFolderId, v) : localStorage.removeItem(LS.autoFolderId); } catch (_) {} },
     get indexMode() { try { return localStorage.getItem(LS.indexMode) === 'local' ? 'local' : 'drive'; } catch (_) { return 'drive'; } },
     set indexMode(v) { try { localStorage.setItem(LS.indexMode, v === 'local' ? 'local' : 'drive'); } catch (_) {} },
+    get loginHint() { try { return localStorage.getItem(LS.loginHint) || ''; } catch (_) { return ''; } },
+    set loginHint(v) { try { v ? localStorage.setItem(LS.loginHint, v) : localStorage.removeItem(LS.loginHint); } catch (_) {} },
   };
 
   function loadPrefs() {
@@ -72,9 +75,6 @@
   }
   function savePrefs() {
     try { localStorage.setItem(LS.prefs, JSON.stringify({ cols: state.cols, square: state.square, hd: state.hd, hideV1: state.hideV1 })); } catch (_) {}
-  }
-  function saveLastView() {
-    try { localStorage.setItem(LS.lastView, JSON.stringify({ grp: state.grp, mem: state.mem, kind: state.kind })); } catch (_) {}
   }
 
   /* ───────────────────────────── IndexedDB ───────────────────────────── */
@@ -149,6 +149,7 @@
         const s = JSON.parse(localStorage.getItem(LS.token) || sessionStorage.getItem(LS.token) || 'null');
         if (s && s.token && s.exp && s.exp > Date.now() + 5000) { this.token = s.token; this.exp = s.exp; }
       } catch (_) {}
+      this.email = CFG.loginHint || '';
     },
     persist() {
       try {
@@ -193,7 +194,11 @@
             },
             error_callback: (err) => { done(reject, new Error((err && (err.message || err.type)) || 'gis_error')); },
           });
-          client.requestAccessToken({ prompt: prompt || '' });
+          // v1.4: pass the remembered account as login_hint so GIS skips the account chooser (one-tap reconnect)
+          const reqCfg = { prompt: prompt || '' };
+          const hint = CFG.loginHint;
+          if (hint) reqCfg.login_hint = hint;
+          client.requestAccessToken(reqCfg);
         } catch (e) { done(reject, e); }
       });
       if (window.google && window.google.accounts && window.google.accounts.oauth2) {
@@ -281,7 +286,7 @@
   }
 
   async function driveAbout() {
-    const res = await authFetch(`${DRIVE_API}/about?fields=user(emailAddress,displayName)`);
+    const res = await authFetch(`${DRIVE_API}/about?fields=user(emailAddress)`);
     if (!res.ok) return null;
     const d = await res.json();
     return (d && d.user) || null;
@@ -524,7 +529,7 @@
 
   const prefs = loadPrefs();
   const state = {
-    tab: 'library',
+    tab: 'home',
     grp: '', mem: '', kind: '사진', src: '', ver: '', col: '',
     hideV1: prefs.hideV1 !== false,
     sort: 'newest',
@@ -535,6 +540,7 @@
     base: [], list: [], total: 0, rendered: 0,
     contextKey: '', allLoaded: false, allItems: null,
     loadSeq: 0, initialized: false,
+    libraryEver: false, preSearch: null,
     selectMode: false, selected: new Set(),
     lbIdx: -1, slideTimer: null,
     ctxItem: null, ctxIdx: -1,
@@ -572,6 +578,7 @@
   let gateState = { mode: 'setup', msg: '' };
   function showGate(mode, msg) {
     gateState = { mode, msg: msg || '' };
+    hideReconnectBanner();
     const g = $('gate'), sub = $('gateSub'), primary = $('gatePrimary'), settings = $('gateSettings'), prog = $('gateProgress'), note = $('gateNote');
     g.classList.add('open');
     primary.classList.remove('hidden'); settings.classList.remove('hidden'); prog.classList.add('hidden');
@@ -583,10 +590,13 @@
       settings.classList.add('hidden');
       note.textContent = '앱에는 개인 자료가 저장돼 있지 않아요. 내 Google 계정 권한(drive.readonly)으로만 내 드라이브를 읽어요.';
     } else if (mode === 'auth') {
-      sub.innerHTML = msg ? escapeHtml(msg) : 'Google 계정으로 로그인하면<br>비공개 인덱스와 사진을 불러와요.';
-      primary.textContent = 'Google 로그인';
+      const hint = CFG.loginHint;
+      if (msg) sub.innerHTML = escapeHtml(msg);
+      else if (hint) sub.innerHTML = escapeHtml(hint) + ' 계정으로<br>한 번에 다시 연결할 수 있어요.';
+      else sub.innerHTML = 'Google 계정으로 로그인하면<br>비공개 인덱스와 사진을 불러와요.';
+      primary.textContent = hint && !msg ? '다시 연결' : 'Google 로그인';
       settings.textContent = '설정 · 클라이언트 ID 변경';
-      note.textContent = '읽기 전용 권한만 요청해요. 앱을 껐다 켜도 최대 1시간(Google 토큰 한도) 동안 자동 유지돼요.';
+      note.textContent = '읽기 전용 권한만 요청해요. 앱을 껐다 켜도 최대 1시간(Google 토큰 한도) 동안 자동 유지되고, 만료되면 기억해 둔 계정으로 한 번에 다시 연결돼요.';
     } else if (mode === 'loading') {
       sub.innerHTML = escapeHtml(msg || '드라이브에서 비공개 인덱스를 불러오는 중…');
       primary.classList.add('hidden'); settings.classList.add('hidden'); prog.classList.remove('hidden');
@@ -609,11 +619,11 @@
   function gatePrimaryAction() {
     const mode = gateState.mode;
     if (mode === 'setup') { openSheet('settingsSheet'); return; }
-    if (mode === 'auth') { doLogin(); return; }
+    if (mode === 'auth') { doLogin(''); return; }
     if (mode === 'error') { startApp(); return; }
   }
 
-  async function doLogin() {
+  async function doLogin(prompt) {
     if (!CFG.clientId) {
       const inp = $('clientIdInput');
       if (inp && inp.value.trim()) {
@@ -628,26 +638,122 @@
         return;
       }
     }
+    const wasGateOpen = $('gate').classList.contains('open');
     try {
-      toast('Google 로그인 창 여는 중…', 1800);
-      if (gateState.mode === 'auth' || gateState.mode === 'error') showGate('loading', 'Google 계정에 연결하는 중…');
-      await Auth.login('');
-      updateAuthUI();
-      await startApp();
+      toast(prompt === 'select_account' ? 'Google 계정 선택 창 여는 중…' : 'Google 로그인 창 여는 중…', 1800);
+      if (wasGateOpen && (gateState.mode === 'auth' || gateState.mode === 'error')) showGate('loading', 'Google 계정에 연결하는 중…');
+      await Auth.login(prompt || '');
+      await updateAuthUI();
+      if (Index.manifest && state.initialized && !wasGateOpen) {
+        // In-app re-auth (settings / banner): keep the current screen and just retry what failed.
+        hideReconnectBanner();
+        retryAfterReconnect();
+      } else {
+        await startApp();
+      }
     } catch (e) {
       const m = e && e.message ? e.message : 'login_error';
-      if (m === 'access_denied' || m === 'popup_closed') { showGate('auth', '로그인이 취소됐어요. 다시 시도해 주세요.'); toast('로그인이 취소됐어요'); }
-      else if (m === 'popup_failed_to_open') { showGate('auth', '브라우저가 로그인 팝업을 막았어요. 팝업 허용 후 다시 눌러 주세요.'); toast('팝업 차단됨 — 허용 후 다시 시도', 3500); }
-      else if (m === 'gis_load_failed') { showGate('error', 'Google 로그인 스크립트를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); }
-      else { showGate('error', '로그인에 실패했어요: ' + m); toast('로그인 오류: ' + m, 3500); }
+      const inApp = !wasGateOpen && Index.manifest && state.initialized;
+      if (m === 'access_denied' || m === 'popup_closed') { if (!inApp) showGate('auth', '로그인이 취소됐어요. 다시 시도해 주세요.'); toast('로그인이 취소됐어요'); }
+      else if (m === 'popup_failed_to_open') { if (!inApp) showGate('auth', '브라우저가 로그인 팝업을 막았어요. 팝업 허용 후 다시 눌러 주세요.'); toast('팝업 차단됨 — 허용 후 다시 시도', 3500); }
+      else if (m === 'gis_load_failed') { if (!inApp) showGate('error', 'Google 로그인 스크립트를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'); else toast('Google 로그인 스크립트를 불러오지 못했어요', 3200); }
+      else { if (!inApp) showGate('error', '로그인에 실패했어요: ' + m); toast('로그인 오류: ' + m, 3500); }
       updateAuthUI();
+      if (inApp) checkSessionBanner();
     }
   }
 
+  /* v1.4: updateAuthUI() remembers the signed-in account via Drive about.get → localStorage only (login_hint) */
   function onAuthLost() {
     Auth.invalidate();
     updateAuthUI();
-    showGate('auth', '세션이 만료됐어요 — 다시 로그인해 주세요.');
+    if (Index.manifest && state.initialized) {
+      // v1.4: never wipe the screen the user is on — show the one-tap reconnect banner instead of the gate
+      showReconnectBanner('expired');
+    } else {
+      showGate('auth', '세션이 만료됐어요 — 다시 로그인해 주세요.');
+    }
+  }
+
+  /* ───────────────────────────── v1.4: one-tap reconnect banner ───────────────────────────── */
+  let bannerMode = '';
+  let reconnectBusy = false;
+  function hideReconnectBanner() {
+    bannerMode = '';
+    const b = $('reconnectBanner');
+    if (b) b.classList.remove('show', 'expired', 'soon');
+    document.body.classList.remove('banner-on');
+  }
+  function showReconnectBanner(mode, mins) {
+    const b = $('reconnectBanner');
+    if (!b) return;
+    if ($('gate').classList.contains('open')) { hideReconnectBanner(); return; }
+    bannerMode = mode;
+    const txt = $('reconnectTxt');
+    txt.textContent = mode === 'soon'
+      ? `세션이 곧 만료돼요 · 약 ${Math.max(1, mins || 1)}분 남음`
+      : '세션이 만료됐어요 — 이어서 보려면 다시 연결하세요';
+    b.classList.toggle('expired', mode !== 'soon');
+    b.classList.toggle('soon', mode === 'soon');
+    if (!b.classList.contains('show')) {
+      b.classList.add('show');
+      document.body.classList.add('banner-on');
+    }
+  }
+  function checkSessionBanner() {
+    if (!Index.manifest || !state.initialized) return;
+    if ($('gate').classList.contains('open')) { hideReconnectBanner(); return; }
+    if (CFG.indexMode === 'local' && !Auth.token) { /* local index still needs Drive for media */ }
+    const now = Date.now();
+    if (!Auth.token) { showReconnectBanner('expired'); return; }
+    const left = Auth.exp - now;
+    if (left <= 0) showReconnectBanner('expired');
+    else if (left <= 10 * 60 * 1000) showReconnectBanner('soon', Math.max(1, Math.ceil(left / 60000)));
+    else hideReconnectBanner();
+  }
+
+  async function reconnectNow() {
+    if (reconnectBusy) return;
+    if (!CFG.clientId) { hideReconnectBanner(); showGate('setup'); openSheet('settingsSheet'); return; }
+    reconnectBusy = true;
+    const btn = $('reconnectBtn');
+    const old = btn ? btn.textContent : '';
+    if (btn) { btn.textContent = '연결 중…'; btn.disabled = true; }
+    try {
+      if (btn) btn.textContent = '연결 중…';
+      await Auth.login('');
+      await updateAuthUI();
+      hideReconnectBanner();
+      toast('다시 연결됐어요 — 보던 화면 그대로 이어서 봐요', 2200);
+      retryAfterReconnect();
+    } catch (e) {
+      const m = e && e.message ? e.message : 'login_error';
+      if (m === 'access_denied' || m === 'popup_closed') toast('다시 연결이 취소됐어요', 2400);
+      else if (m === 'popup_failed_to_open') toast('브라우저가 로그인 팝업을 막았어요 — 허용 후 다시 눌러 주세요', 3200);
+      else toast('다시 연결 실패: ' + m, 3000);
+      updateAuthUI();
+      checkSessionBanner();
+    } finally {
+      reconnectBusy = false;
+      if (btn) { btn.textContent = old || '다시 연결'; btn.disabled = false; }
+    }
+  }
+
+  function retryAfterReconnect() {
+    // Clear failed pending lookups and repaint the current screen in place (no navigation, no reload)
+    try { Thumb.pend.clear(); Thumb.folderPend.clear(); } catch (_) {}
+    try {
+      if ($('lightbox').classList.contains('open')) renderSlide();
+      else if (state.tab === 'home') refreshHomeLive();
+      else if (state.tab === 'albums') renderAlbums();
+      else if (state.tab === 'collections') renderCollections();
+      else if (state.tab === 'library') {
+        if (state.searchMode) { /* keep search results as they are */ }
+        else if (state.list && state.list.length) { renderGrid(true); updateHero(); }
+        else { state.contextKey = ''; ensureContext(); }
+      }
+    } catch (_) {}
+    updateSettingsStatus();
   }
 
   function errMessage(e) {
@@ -682,14 +788,18 @@
       if (!Index.manifest) {
         await Index.init((stage) => {
           if (stage === 'discover') setGateProgress(false, "'앱인덱스' 폴더를 찾는 중…");
-          else if (stage === 'manifest') setGateProgress(true, '비공개 인덱스(manifest)를 내려받는 중…');
+          else if (stage === 'manifest') setGateProgress(true, '비공개 인덱스를 내려받는 중…');
         });
       }
       hideGate();
       initUIFromManifest();
-      await ensureContext();
+      // v1.4: the app always opens on the Home screen (never a restored last view / featured member)
+      goHome({ animate: !state.initializedOnce });
+      state.initializedOnce = true;
       updateAuthUI();
       updateSettingsStatus();
+      checkSessionBanner();
+      if (!state.sessionTimer) state.sessionTimer = setInterval(checkSessionBanner, 20000);
     } catch (e) {
       if (e instanceof AuthError) { onAuthLost(); return; }
       showGate('error', errMessage(e));
@@ -699,18 +809,9 @@
   function initUIFromManifest() {
     const m = Index.manifest;
     $('totalSub').textContent = `총 ${fmtNum(m.total)}건 · ${m.totalGB}GB · 사진 ${fmtNum(m.kinds['사진'])} · 움짤 ${fmtNum(m.kinds['움짤'])} · 영상 ${fmtNum(m.kinds['영상'])}`;
-    if (!state.initialized) {
-      state.initialized = true;
-      let lv = null;
-      try { lv = JSON.parse(localStorage.getItem(LS.lastView) || 'null'); } catch (_) {}
-      if (lv && lv.grp && m.groups.some((g) => g.g === lv.grp)) {
-        state.grp = lv.grp; state.mem = lv.mem || ''; state.kind = lv.kind || '사진';
-      } else if (m.featured && m.featured[0]) {
-        state.grp = m.featured[0].g; state.mem = m.featured[0].m || ''; state.kind = '사진';
-      } else if (m.groups[0]) {
-        state.grp = m.groups[0].g; state.kind = '사진';
-      }
-    }
+    // v1.4: do NOT restore lastView and do NOT auto-open featured[0]/groups[0].
+    // The Home screen is the entry point and library context starts empty until the user picks a group/chip.
+    state.initialized = true;
     syncKindSeg();
     renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
     syncSortBtn(); syncAspectBtn(); syncDensityBtn(); syncV1Toggle();
@@ -725,10 +826,12 @@
     st.className = 'set-status ' + (ok ? 'on' : 'off');
     txt.textContent = ok ? ('로그인됨' + (Auth.email ? ' · ' + Auth.email : '')) : '로그인 안 됨';
     $('loginBtn').textContent = ok ? 'Google 다시 로그인' : 'Google 로그인';
+    const hintEl = $('loginHintTxt');
+    if (hintEl) hintEl.textContent = CFG.loginHint || '—';
     if (ok && !Auth.email) {
       try {
         const u = await driveAbout();
-        if (u && u.emailAddress) { Auth.email = u.emailAddress; txt.textContent = '로그인됨 · ' + Auth.email; }
+        if (u && u.emailAddress) { Auth.email = u.emailAddress; CFG.loginHint = u.emailAddress; txt.textContent = '로그인됨 · ' + Auth.email; if (hintEl) hintEl.textContent = Auth.email; }
       } catch (e) { if (e instanceof AuthError) onAuthLost(); }
     }
   }
@@ -741,6 +844,7 @@
     else if (Index.folderId) folderTxt = (Index.source === 'manual' ? '직접 지정 · ' : '자동 감지 · ') + Index.folderId.slice(0, 14) + (Index.folderId.length > 14 ? '…' : '');
     $('idxFolder').textContent = folderTxt;
     $('idxVersion').textContent = m ? (m.version || '—') : '—';
+    const av = $('appVerTxt'); if (av) av.textContent = 'v' + APP_VERSION;
     const cacheEl = $('idxCache');
     cacheEl.textContent = '계산 중…';
     (async () => {
@@ -967,7 +1071,7 @@
     if (state.col && !state.searchMode && state.tab !== 'favs') {
       const x = document.createElement('button');
       x.className = 'clear-x'; x.type = 'button'; x.textContent = '×'; x.title = '컬렉션 해제'; x.setAttribute('aria-label', '컬렉션 해제');
-      x.onclick = () => { state.col = ''; updateHero(); ensureContext(); };
+      x.onclick = () => { state.col = ''; state.grp = ''; state.contextKey = ''; goHome({ animate: false }); };
       el.appendChild(x);
     }
     $('sectionCount').textContent = fmtNum(state.total) + '개';
@@ -1049,15 +1153,15 @@
     const m = manifestRef(); if (!m) return;
     strip.appendChild(chip2l('전체', fmtNum(m.total), !state.grp && !state.searchMode, () => {
       if (state.searchMode) exitSearchMode(false);
-      state.tab = 'library'; state.grp = ''; state.mem = ''; state.q = '';
-      saveLastView(); showView('library'); setActiveDock('library');
+      state.tab = 'library'; state.libraryEver = true; state.grp = ''; state.mem = ''; state.q = ''; state.col = '';
+      showView('library'); setActiveDock('library');
       renderGroupStrip(); renderMemberStrip(); ensureContext();
     }));
     for (const g of m.groups) {
       strip.appendChild(chip2l(g.g, fmtNum(g.n), state.grp === g.g && !state.searchMode, () => {
         if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.grp = g.g; state.mem = '';
-        saveLastView(); showView('library'); setActiveDock('library');
+        state.tab = 'library'; state.libraryEver = true; state.grp = g.g; state.mem = ''; state.col = '';
+        showView('library'); setActiveDock('library');
         renderGroupStrip(); renderMemberStrip(); ensureContext();
       }));
     }
@@ -1072,12 +1176,12 @@
     row.classList.remove('hidden');
     strip.textContent = '';
     strip.appendChild(chip2l('전체', 'ALL', !state.mem, () => {
-      state.mem = ''; saveLastView(); renderMemberStrip(); renderGroupStrip(); ensureContext();
+      state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext();
     }));
     for (const pair of mems) {
       const mem = pair[0], cnt = pair[1];
       strip.appendChild(chip2l(mem, fmtNum(cnt), state.mem === mem, () => {
-        state.mem = mem; saveLastView(); renderMemberStrip(); renderGroupStrip(); ensureContext();
+        state.mem = mem; renderMemberStrip(); renderGroupStrip(); ensureContext();
       }));
     }
   }
@@ -1351,20 +1455,234 @@
   }
   function favBase() { return Object.values(getFavs()).reverse(); }
 
+  /* ───────────────────────────── v1.4: Home screen ───────────────────────────── */
+  const MONO_GRADS = [
+    ['#3b2f8f', '#16122e'], ['#0f4c81', '#0a1f33'], ['#8f2d56', '#2a0e1c'], ['#1f6f5c', '#0c2a22'],
+    ['#7a3e9d', '#241130'], ['#9a5b13', '#2c1905'], ['#0e6b8a', '#06222d'], ['#a13d3d', '#2e1010'],
+  ];
+  function hashStr(s) { let h = 0; s = String(s || ''); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
+  let homeBuilt = false;
+  let homeCoverIO = null;
+  let homeHeroSeq = 0;
+
+  function animateViewIn(el, skip) {
+    if (!el || skip) return;
+    el.classList.remove('view-enter');
+    void el.offsetWidth;
+    el.classList.add('view-enter');
+  }
+
+  function defaultLibraryGroup() {
+    const m = manifestRef(); if (!m || !m.groups || !m.groups.length) return null;
+    let best = m.groups[0];
+    for (const g of m.groups) if ((g.n || 0) > (best.n || 0)) best = g;
+    return best;
+  }
+
+  function observeHomeCover(img, fid, parent) {
+    if (!fid) return;
+    if (!('IntersectionObserver' in window)) { paintCardImage(img, fid, parent); return; }
+    if (!homeCoverIO) {
+      homeCoverIO = new IntersectionObserver((ents) => {
+        for (const e of ents) {
+          if (!e.isIntersecting) continue;
+          const im = e.target;
+          homeCoverIO.unobserve(im);
+          if (im._coverFid) paintCardImage(im, im._coverFid, im._coverP);
+        }
+      }, { rootMargin: '320px 0px' });
+    }
+    img._coverFid = fid; img._coverP = parent || '';
+    homeCoverIO.observe(img);
+  }
+
+  function paintHomeHeroBg() {
+    const m = manifestRef(); const bg = $('homeHeroBg'); if (!m || !bg) return;
+    const col = (m.collections && m.collections[0] && m.collections[0].cover) ? m.collections[0] : null;
+    const c = col || (m.groups && m.groups[0] && m.groups[0].cover ? m.groups[0] : null);
+    if (!c || !c.cover) return;
+    const fid = c.cover, parent = c.coverP || '';
+    if (bg.dataset.fid === fid && bg.classList.contains('loaded')) return;
+    bg.dataset.fid = fid;
+    const seq = ++homeHeroSeq;
+    Thumb.get(fid, parent).then((u) => {
+      if (seq !== homeHeroSeq || !u) return;
+      const url = sizedThumb(u, 900);
+      const probe = new Image();
+      probe.onload = () => { if (seq !== homeHeroSeq || bg.dataset.fid !== fid) return; bg.src = url; bg.classList.add('loaded'); };
+      probe.onerror = () => { bg.classList.remove('loaded'); };
+      probe.src = url;
+    }).catch((e) => { if (e instanceof AuthError) onAuthLost(); });
+  }
+
+  function renderHome(opts) {
+    opts = opts || {};
+    const m = manifestRef(); if (!m) return;
+    const favCount = Object.keys(getFavs()).length;
+    const byK = {};
+    (m.collections || []).forEach((c) => { byK[c.k] = c; });
+    const madeV2 = byK.made_v2 ? (byK.made_v2.n || 0) : 0;
+    const madeSolo = byK.made_solo ? (byK.made_solo.n || 0) : 0;
+
+    // hero numbers
+    $('homeTotal').textContent = fmtNum(m.total);
+    const hs = $('homeStats'); hs.textContent = '';
+    const addStat = (label, val) => {
+      const s = document.createElement('span'); s.className = 'hh-stat';
+      const i = document.createElement('i'); i.textContent = label;
+      const b = document.createElement('b'); b.className = 'mono-num'; b.textContent = val;
+      s.appendChild(i); s.appendChild(b); hs.appendChild(s);
+    };
+    addStat('사진', fmtNum(m.kinds && m.kinds['사진']));
+    addStat('움짤', fmtNum(m.kinds && m.kinds['움짤']));
+    addStat('영상', fmtNum(m.kinds && m.kinds['영상']));
+    addStat('직접제작', fmtNum(madeV2 + madeSolo));
+    addStat('용량', String(m.totalGB || 0) + ' GB');
+
+    // quick navigation cards
+    const q = $('homeQuick'); q.textContent = '';
+    const quick = [
+      { key: 'all', name: '전체 보기', cnt: m.total, ico: 'i-grid', cls: 'accent-white', wide: true },
+      { key: 'photo', name: '사진', cnt: m.kinds && m.kinds['사진'], ico: 'i-image', cls: 'accent-blue' },
+      { key: 'anim', name: '움짤', cnt: m.kinds && m.kinds['움짤'], ico: 'i-bolt', cls: 'accent-pink' },
+      { key: 'video', name: '영상', cnt: m.kinds && m.kinds['영상'], ico: 'i-video', cls: 'accent-teal' },
+      { key: 'favs', name: '즐겨찾기', cnt: favCount, ico: 'i-heart', cls: 'accent-pink' },
+      { key: 'made_v2', name: '직접제작 v2', cnt: madeV2, ico: 'i-film', cls: 'accent-purple' },
+      { key: 'made_solo', name: '직접제작 단독', cnt: madeSolo, ico: 'i-star', cls: 'accent-gold' },
+    ];
+    quick.forEach((it, i) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'quick-card ' + it.cls + (it.wide ? ' wide' : '');
+      b.dataset.q = it.key;
+      b.style.setProperty('--i', String(i));
+      b.setAttribute('aria-label', it.name + ' ' + fmtNum(it.cnt) + '개');
+      const ico = document.createElement('span'); ico.className = 'qc-ico';
+      ico.innerHTML = '<svg class="glyph" aria-hidden="true"><use href="#' + it.ico + '"></use></svg>';
+      const txt = document.createElement('span'); txt.className = 'qc-txt';
+      const nm = document.createElement('span'); nm.className = 'qc-name'; nm.textContent = it.name;
+      const cn = document.createElement('span'); cn.className = 'qc-cnt mono-num'; cn.textContent = fmtNum(it.cnt);
+      txt.appendChild(nm); txt.appendChild(cn);
+      b.appendChild(ico); b.appendChild(txt);
+      b.onclick = () => quickAction(it.key);
+      q.appendChild(b);
+    });
+
+    // group card grid (built once; covers lazy-load through IntersectionObserver)
+    if (!homeBuilt) {
+      homeBuilt = true;
+      const wrap = $('homeGroups'); wrap.textContent = '';
+      const groups = (m.groups || []).slice().sort((a, b) => (b.n || 0) - (a.n || 0));
+      $('homeGroupCount').textContent = fmtNum(groups.length) + '개 그룹 · ' + fmtNum(m.total) + '개';
+      groups.forEach((g, i) => {
+        const b = document.createElement('button'); b.type = 'button';
+        b.className = 'group-card' + (i < 10 ? ' top-in' : '');
+        b.style.setProperty('--i', String(i));
+        b.setAttribute('aria-label', g.g + ' ' + fmtNum(g.n) + '개');
+        const gr = MONO_GRADS[hashStr(g.g) % MONO_GRADS.length];
+        const mono = document.createElement('span'); mono.className = 'gc-mono'; mono.textContent = String(g.g || '?').slice(0, 1);
+        mono.style.setProperty('--g1', gr[0]); mono.style.setProperty('--g2', gr[1]);
+        b.appendChild(mono);
+        const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; b.appendChild(img);
+        const scrim = document.createElement('span'); scrim.className = 'gc-scrim'; b.appendChild(scrim);
+        const meta = document.createElement('span'); meta.className = 'gc-meta';
+        const n1 = document.createElement('span'); n1.className = 'gc-name'; n1.textContent = g.g;
+        const n2 = document.createElement('span'); n2.className = 'gc-cnt mono-num'; n2.textContent = fmtNum(g.n) + '개';
+        const n3 = document.createElement('span'); n3.className = 'gc-break mono-num';
+        n3.textContent = '사진 ' + fmtNum(g.k && g.k['사진']) + ' · 움짤 ' + fmtNum(g.k && g.k['움짤']) + ' · 영상 ' + fmtNum(g.k && g.k['영상']);
+        meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
+        b.appendChild(meta);
+        b.onclick = () => openGroup(g.g, '', '사진');
+        wrap.appendChild(b);
+        observeHomeCover(img, g.cover, g.coverP);
+      });
+    }
+
+    const hv = $('homeView');
+    if (hv) {
+      hv.classList.remove('home-stagger');
+      if (opts.animate) { void hv.offsetWidth; hv.classList.add('home-stagger'); }
+    }
+    paintHomeHeroBg();
+  }
+
+  function refreshHomeLive() {
+    if (!manifestRef()) return;
+    const favCount = Object.keys(getFavs()).length;
+    const q = $('homeQuick');
+    const fc = q ? q.querySelector('[data-q="favs"] .qc-cnt') : null;
+    if (fc) fc.textContent = fmtNum(favCount);
+  }
+
+  function quickAction(key) {
+    if (!manifestRef()) return;
+    if (state.selectMode) exitSelect(true);
+    if (state.searchMode) exitSearchMode(false);
+    if (key === 'favs') { switchTab('favs'); return; }
+    state.tab = 'library'; state.libraryEver = true;
+    state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.q = '';
+    state.contextKey = '';
+    if (key === 'all') state.kind = '';
+    else if (key === 'photo') state.kind = '사진';
+    else if (key === 'anim') state.kind = '움짤';
+    else if (key === 'video') state.kind = '영상';
+    else if (key === 'made_v2') { state.col = 'made_v2'; state.kind = ''; }
+    else if (key === 'made_solo') { state.col = 'made_solo'; state.kind = ''; }
+    syncKindSeg(); syncV1Toggle();
+    renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
+    setActiveDock('library'); showView('library'); setDeckMode('library');
+    window.scrollTo(0, 0);
+    ensureContext();
+  }
+
+  function openGroup(grp, mem, kind) {
+    if (!manifestRef()) return;
+    if (state.selectMode) exitSelect(true);
+    if (state.searchMode) exitSearchMode(false);
+    state.tab = 'library'; state.libraryEver = true;
+    state.col = ''; state.grp = grp; state.mem = mem || ''; state.src = ''; state.ver = ''; state.q = '';
+    state.kind = kind || '사진';
+    state.contextKey = '';
+    setActiveDock('library'); showView('library'); setDeckMode('library');
+    syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
+    window.scrollTo(0, 0);
+    ensureContext();
+  }
+
+  function goHome(opts) {
+    opts = opts || {};
+    if (state.selectMode) exitSelect(true);
+    if (state.searchMode) exitSearchMode(false);
+    state.tab = 'home';
+    setActiveDock('home');
+    showView('home', !!opts.animate);
+    renderHome({ animate: !!opts.animate });
+    try { window.scrollTo(0, 0); } catch (_) {}
+  }
+
   /* ───────────────────────────── views & tabs ───────────────────────────── */
-  function showView(which) {
+  function showView(which, skipAnim) {
+    $('homeView').classList.toggle('hidden', which !== 'home');
     $('libraryView').classList.toggle('hidden', which !== 'library');
     $('albumsView').classList.toggle('active', which === 'albums');
     $('collectionsView').classList.toggle('active', which === 'collections');
+    const el = which === 'home' ? $('homeView') : which === 'library' ? $('libraryView') : which === 'albums' ? $('albumsView') : which === 'collections' ? $('collectionsView') : null;
+    animateViewIn(el, skipAnim);
   }
   function setActiveDock(tab) { qsa('.dock button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab)); }
 
   function switchTab(tab) {
     if (state.selectMode) exitSelect(true);
+    if (tab === 'home') {
+      if (state.searchMode) exitSearchMode(false);
+      goHome({ animate: false });
+      return;
+    }
     if (tab === 'albums') {
+      if (state.searchMode) exitSearchMode(false);
       state.tab = 'albums'; setActiveDock('albums'); showView('albums'); renderAlbums(); window.scrollTo(0, 0); return;
     }
     if (tab === 'collections') {
+      if (state.searchMode) exitSearchMode(false);
       state.tab = 'collections'; setActiveDock('collections'); showView('collections'); renderCollections(); window.scrollTo(0, 0); return;
     }
     if (tab === 'favs') {
@@ -1378,9 +1696,17 @@
       return;
     }
     // library
+    if (state.searchMode) exitSearchMode(false);
+    // First entry with no context yet: land on the biggest group instead of loading the whole archive.
+    if (!state.libraryEver && !state.grp && !state.col) {
+      const g = defaultLibraryGroup();
+      if (g) { state.grp = g.g; state.mem = ''; state.kind = state.kind || '사진'; }
+    }
+    state.libraryEver = true;
     state.tab = 'library'; setActiveDock('library'); showView('library');
     setDeckMode('library');
-    renderGroupStrip(); renderMemberStrip();
+    syncKindSeg(); renderGroupStrip(); renderMemberStrip();
+    window.scrollTo(0, 0);
     ensureContext();
   }
 
@@ -1415,16 +1741,7 @@
       n3.textContent = `사진 ${fmtNum(g.k && g.k['사진'])} · 움짤 ${fmtNum(g.k && g.k['움짤'])} · 영상 ${fmtNum(g.k && g.k['영상'])}`;
       meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
       b.appendChild(meta);
-      b.onclick = () => {
-        if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.col = ''; state.grp = g.g; state.mem = ''; state.src = ''; state.ver = '';
-        state.kind = '사진'; state.q = '';
-        saveLastView();
-        setActiveDock('library'); showView('library'); setDeckMode('library');
-        syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
-        window.scrollTo(0, 0);
-        ensureContext();
-      };
+      b.onclick = () => openGroup(g.g, '', '사진');
       ag.appendChild(b);
       paintCardImage(img, g.cover, g.coverP);
     });
@@ -1453,8 +1770,8 @@
       b.appendChild(meta);
       b.onclick = () => {
         if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
-        state.kind = ''; state.q = '';
+        state.tab = 'library'; state.libraryEver = true; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
+        state.kind = ''; state.q = ''; state.contextKey = '';
         syncV1Toggle();
         setActiveDock('library'); showView('library'); setDeckMode('library');
         syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
@@ -1486,15 +1803,32 @@
     state.searchMode = false; state.q = ''; state.searchRun++;
     $('searchInput').value = ''; syncSearchClear();
     hideLoadBar();
+    const pre = state.preSearch; state.preSearch = null;
+    if (refresh && pre && pre.tab === 'home') {
+      // search was started from Home → go back to Home
+      state.tab = 'home'; setActiveDock('home'); showView('home'); refreshHomeLive();
+      try { window.scrollTo(0, 0); } catch (_) {}
+      return;
+    }
+    if (refresh && pre) {
+      state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
+      state.contextKey = '';
+      syncKindSeg(); syncV1Toggle(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
+      ensureContext();
+      return;
+    }
+    state.contextKey = '';
     if (refresh) { renderGroupStrip(); renderMemberStrip(); ensureContext(); }
   }
 
   async function runSearch(qRaw) {
     const q = String(qRaw || '').trim();
     if (!q) { exitSearchMode(true); toast('검색어를 입력해 주세요'); return; }
+    if (!state.searchMode) state.preSearch = { tab: state.tab, grp: state.grp, mem: state.mem, kind: state.kind, col: state.col, src: state.src, ver: state.ver };
     if (state.tab !== 'library') { state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library'); }
     if (state.selectMode) exitSelect(true);
     state.searchMode = true; state.q = q; state.col = ''; state.grp = ''; state.mem = '';
+    state.libraryEver = true;
     const runId = ++state.searchRun;
     state.base = []; state.list = []; state.total = 0;
     renderGroupStrip(); renderMemberStrip(); syncKindSeg();
@@ -2094,11 +2428,15 @@
     if ($('dlPanel').classList.contains('open') && !DL.running) { $('dlPanel').classList.remove('open'); return true; }
     if (state.selectMode) { exitSelect(); return true; }
     if (state.searchMode) { exitSearchMode(true); $('searchWrap').classList.remove('open'); return true; }
-    if (state.tab !== 'library') { switchTab('library'); return true; }
-    if (state.col) { state.col = ''; ensureContext(); return true; }
-    if (state.ver) { state.ver = ''; renderVerStrip(); syncV1Toggle(); recompute(); return true; }
-    if (state.src) { state.src = ''; renderSourceStrip(); recompute(); return true; }
-    if (state.mem) { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); return true; }
+    // v1.4: Home is the root. Back unwinds library sub-filters first, then returns to Home.
+    if (state.tab === 'albums' || state.tab === 'collections' || state.tab === 'favs') { goHome({ animate: false }); return true; }
+    if (state.tab === 'library') {
+      if (state.ver) { state.ver = ''; renderVerStrip(); syncV1Toggle(); recompute(); return true; }
+      if (state.src) { state.src = ''; renderSourceStrip(); recompute(); return true; }
+      if (state.mem) { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); return true; }
+      if (state.grp || state.col) { goHome({ animate: false }); return true; }
+      goHome({ animate: false }); return true;
+    }
     return false;
   }
 
@@ -2109,7 +2447,11 @@
     $('gateSettings').onclick = () => openSheet('settingsSheet');
 
     // Topbar
-    $('settingsBtn').onclick = () => { updateSettingsStatus(); updateAuthUI(); openSheet('settingsSheet'); };
+    $('homeBtn').onclick = () => { if (state.tab === 'home') { try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) { window.scrollTo(0, 0); } } else goHome({ animate: false }); };
+    $('brandTitle').onclick = () => goHome({ animate: false });
+    $('brandTitle').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goHome({ animate: false }); } });
+    $('reconnectBtn').onclick = reconnectNow;
+    $('settingsBtn').onclick = () => { updateSettingsStatus(); updateAuthUI(); swStateText(); openSheet('settingsSheet'); };
     $('statsBtn').onclick = openStats;
     $('verBtn').onclick = openStats;
     $('searchToggle').onclick = () => {
@@ -2120,8 +2462,14 @@
     $('shuffleTop').onclick = () => {
       if (state.selectMode) exitSelect(true);
       if (state.searchMode) exitSearchMode(false);
+      if (!state.grp && !state.col) {
+        const g = defaultLibraryGroup();
+        if (g) { state.grp = g.g; state.mem = ''; }
+      }
+      state.libraryEver = true;
       state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library');
       state.sort = 'random'; syncSortBtn();
+      renderGroupStrip(); renderMemberStrip();
       ensureContext();
     };
     const sInput = $('searchInput');
@@ -2132,7 +2480,7 @@
 
     // Filter deck
     qsa('#kindSeg button').forEach((b) => {
-      b.onclick = () => { state.kind = b.dataset.kind || ''; syncKindSeg(); saveLastView(); recompute(); };
+      b.onclick = () => { state.kind = b.dataset.kind || ''; syncKindSeg(); recompute(); };
     });
     $('selectBtn').onclick = () => { if (state.selectMode) exitSelect(); else enterSelect(); };
     $('aspectBtn').onclick = () => { state.square = !state.square; savePrefs(); syncAspectBtn(); renderGrid(true); };
@@ -2214,7 +2562,24 @@
       closeSheet('settingsSheet');
       doLogin();
     };
-    $('logoutBtn').onclick = () => { Auth.invalidate(); updateAuthUI(); if (Index.manifest) { showGate('auth'); } else { toast('로그아웃했어요'); } };
+    $('logoutBtn').onclick = () => { Auth.invalidate(); hideReconnectBanner(); updateAuthUI(); if (Index.manifest) { showGate('auth'); } else { toast('로그아웃했어요'); } };
+    $('switchAcctBtn').onclick = () => {
+      // forget the remembered account, then open Google's account chooser
+      CFG.loginHint = '';
+      Auth.invalidate();
+      hideReconnectBanner();
+      updateAuthUI();
+      closeSheet('settingsSheet');
+      doLogin('select_account');
+    };
+    $('checkUpdateBtn').onclick = () => {
+      if (!SWUpdate.reg) { toast('이 환경은 서비스 워커를 지원하지 않아요'); return; }
+      SWUpdate.lastCheck = 0;
+      swCheckUpdate(true);
+      toast('새 버전을 확인하는 중…', 1500);
+      setTimeout(() => { if (!SWUpdate.pending && !SWUpdate.reloading && !SWUpdate.lastFound) toast('현재 최신 버전(v' + APP_VERSION + ')이에요', 2000); }, 2600);
+    };
+    $('forceRefreshBtn').onclick = forceRefresh;
     $('copyOrigin').onclick = async () => {
       const txt = window.location.origin;
       try { await navigator.clipboard.writeText(txt); toast('복사됨: ' + txt); }
@@ -2384,6 +2749,7 @@
     Index.manifest = null; Index.mem.clear(); Index.files.clear();
     state.allLoaded = false; state.allItems = null; state.contextKey = '';
     state.searchMode = false; state.q = '';
+    homeBuilt = false;
     if (!Auth.valid()) { showGate('auth'); return; }
     try {
       showGate('loading', '인덱스를 다시 불러오는 중…');
@@ -2394,8 +2760,10 @@
       hideGate();
       state.initialized = true;
       initUIFromManifest();
-      await ensureContext();
+      if (state.tab === 'library') { state.contextKey = ''; await ensureContext(); }
+      else goHome({ animate: false });
       updateSettingsStatus();
+      checkSessionBanner();
       if (showToast) toast('인덱스를 새로 불러왔어요');
     } catch (e) {
       if (e instanceof AuthError) { onAuthLost(); return; }
@@ -2403,11 +2771,151 @@
     }
   }
 
-  /* ───────────────────────────── service worker ───────────────────────────── */
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+  /* ───────────────────────────── service worker + auto update (v1.4) ───────────────────────────── */
+  const SWUpdate = { supported: ('serviceWorker' in navigator), reg: null, hadController: false, reloading: false, pending: false, lastCheck: 0, lastFound: false };
+  try { SWUpdate.hadController = !!navigator.serviceWorker.controller; } catch (_) {}
+
+  function swStateText() {
+    const el = $('swStateTxt'); if (!el) return;
+    if (!SWUpdate.supported) { el.textContent = '지원 안 함'; return; }
+    if (SWUpdate.reloading) { el.textContent = '새 버전으로 새로고침 중…'; return; }
+    if (SWUpdate.pending) { el.textContent = '새 버전 대기 중 (보던 화면 닫으면 적용)'; return; }
+    if (SWUpdate.reg && SWUpdate.reg.active) el.textContent = '활성 ✓ · 앱 v' + APP_VERSION + ' · 자동 감지 중';
+    else el.textContent = SWUpdate.reg ? '등록 중…' : '확인 중…';
+  }
+
+  function swCanReloadNow() {
+    if (DL.running) return false;
+    const lb = $('lightbox');
+    if (lb && lb.classList.contains('open')) return false;
+    if (state.selectMode) return false;
+    if (document.querySelector('.sheet-backdrop.open')) return false;
+    return true;
+  }
+
+  function swApplyReload() {
+    if (SWUpdate.reloading) return;
+    let last = 0; try { last = Number(sessionStorage.getItem('mocha.swReloadAt') || '0'); } catch (_) {}
+    if (Date.now() - last < 12000) return; // loop guard: never auto-reload twice within 12s
+    SWUpdate.reloading = true;
+    try { sessionStorage.setItem('mocha.swReloadAt', String(Date.now())); } catch (_) {}
+    swStateText();
+    toast('✨ 새 버전으로 업데이트 중…', 1800);
+    setTimeout(() => { try { location.reload(); } catch (_) {} }, 380);
+  }
+
+  function swTryApplyPending() {
+    if (!SWUpdate.pending) return;
+    if (!swCanReloadNow()) return;
+    SWUpdate.pending = false;
+    swApplyReload();
+  }
+
+  function swCheckUpdate(force) {
+    const reg = SWUpdate.reg; if (!reg) return;
+    if (navigator.onLine === false) return;
+    const now = Date.now();
+    if (!force && now - SWUpdate.lastCheck < 45000) return;
+    SWUpdate.lastCheck = now;
+    try { const p = reg.update(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+  }
+
+  if (SWUpdate.supported && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+        SWUpdate.reg = reg;
+        SWUpdate.hadController = !!navigator.serviceWorker.controller;
+        swStateText();
+        if (reg.waiting) { try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {} }
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              SWUpdate.lastFound = true;
+              // ask the new worker to take over immediately; controllerchange applies it safely once
+              try { nw.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {}
+            }
+          });
+        });
+        swCheckUpdate(true);
+        setTimeout(() => swCheckUpdate(false), 2500);
+      } catch (_) { swStateText(); }
     });
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!SWUpdate.hadController) {
+        // First install: clients.claim() only — no reload needed
+        SWUpdate.hadController = true;
+        swStateText();
+        return;
+      }
+      swStateText();
+      if (swCanReloadNow()) swApplyReload();
+      else {
+        SWUpdate.pending = true;
+        swStateText();
+        toast('새 버전이 준비됐어요 — 보던 화면을 닫으면 자동으로 새로고침돼요', 3200);
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        swCheckUpdate(false);
+        checkSessionBanner();
+        swTryApplyPending();
+      }
+    });
+    window.addEventListener('focus', () => { swCheckUpdate(false); swTryApplyPending(); });
+    window.addEventListener('online', () => { swCheckUpdate(false); });
+
+    // one-time confirmation right after the auto-update reload
+    try {
+      const at = Number(sessionStorage.getItem('mocha.swReloadAt') || '0');
+      if (at && Date.now() - at < 15000) {
+        sessionStorage.removeItem('mocha.swReloadAt');
+        setTimeout(() => toast('✨ 새 버전(v' + APP_VERSION + ')으로 업데이트됐어요', 2400), 600);
+      }
+    } catch (_) {}
+  }
+
+  async function forceRefresh() {
+    if (window.__mgForceBusy) return;
+    window.__mgForceBusy = true;
+    const btn = $('forceRefreshBtn');
+    const old = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '캐시 비우는 중…'; }
+    try {
+      // 1) check sw.js for a newer version right now
+      try { if (SWUpdate.reg) await SWUpdate.reg.update(); } catch (_) {}
+      // 2) delete the app-shell caches (service worker Cache Storage) — the private index in IndexedDB stays
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.filter((k) => k.indexOf('mg-pwa-') === 0).map((k) => caches.delete(k)));
+        }
+      } catch (_) {}
+      // 3) let any waiting worker take over, then reload once with a cache-busting URL
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const r of regs) { if (r.waiting) { try { r.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (_) {} } }
+      } catch (_) {}
+      toast('캐시를 비우고 새 버전으로 새로고침해요…', 1600);
+      try { sessionStorage.setItem('mocha.swReloadAt', String(Date.now())); } catch (_) {}
+      setTimeout(() => {
+        try {
+          const u = new URL(location.href);
+          u.searchParams.set('v', APP_VERSION);
+          u.searchParams.set('r', String(Date.now()));
+          location.replace(u.toString());
+        } catch (_) { location.reload(); }
+      }, 420);
+    } catch (e) {
+      window.__mgForceBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = old || '강제 새로고침 (캐시 초기화)'; }
+      toast('새로고침에 실패했어요: ' + ((e && e.message) || e), 3000);
+    }
   }
 
   /* ───────────────────────────── go ───────────────────────────── */
@@ -2415,5 +2923,5 @@
   else boot();
 
   // small debug surface (client-side only)
-  window.__MG = { state, Index, Auth, Thumb, CFG, classifySource, mediaType, sizedThumb, tupleToItem, ensureContext, recompute, runSearch };
+  window.__MG = { state, Index, Auth, Thumb, CFG, classifySource, mediaType, sizedThumb, tupleToItem, ensureContext, recompute, runSearch, startApp, goHome, renderHome, openGroup, quickAction, switchTab, checkSessionBanner, swCheckUpdate, forceRefresh, SWUpdate, closeTopOverlay };
 })();

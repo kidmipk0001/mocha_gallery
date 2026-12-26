@@ -1,6 +1,15 @@
-/* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here) */
-const VERSION = 'mg-pwa-v1.3.0';
-const SHELL = ['./', './index.html', './app.css?v=1.3.0', './app.js?v=1.3.0', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+/* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here)
+ * v1.4.0: network-first shell + automatic update flow (SKIP_WAITING message listener, clients.claim).
+ * The page registers with { updateViaCache: 'none' } and reloads once on controllerchange. */
+const VERSION = 'mg-pwa-v1.4.0';
+const SHELL = ['./', './index.html', './app.css?v=1.4.0', './app.js?v=1.4.0', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type === 'SKIP_WAITING') {
+    try { self.skipWaiting(); } catch (_) {}
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -40,7 +49,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const indexUrl = new URL('./index.html', self.registration.scope).toString();
       try {
-        const fresh = await fetch(req);
+        const fresh = await fetch(req, { cache: 'no-store' });
         if (fresh && fresh.ok) {
           try { const c = await caches.open(VERSION); await c.put(indexUrl, fresh.clone()); } catch (_) {}
         }

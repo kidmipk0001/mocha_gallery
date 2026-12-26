@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.3.0">
+<link rel="stylesheet" href="app.css?v=1.4.0">
 </head>
 <body>
 
@@ -32,6 +32,12 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-stats" viewBox="0 0 24 24"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V21h4.5v-6h4v6h4.5V9.5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="2.5" y="5" width="14" height="14" rx="3"/><path d="M16.5 10l5-3v10l-5-3"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M3 9h4"/><path d="M3 15h4"/><path d="M17 9h4"/><path d="M17 15h4"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.7 6.3.9-4.6 4.4 1.1 6.2L12 17.3 6.5 20.2l1.1-6.2L3 9.6l6.3-.9L12 3z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3"/><path d="M20 20v-4h-4"/></symbol>
   </defs>
 </svg>
 
@@ -39,12 +45,13 @@
   <div class="topbar-row">
     <div>
       <div class="brand-row">
-        <h1 class="brand-title">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.3.0</button>
+        <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.4.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
     <div class="top-actions">
+      <button class="icon-btn" id="homeBtn" aria-label="홈" title="홈"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg></button>
       <button class="icon-btn" id="settingsBtn" aria-label="설정" title="설정 · Google 로그인"><span class="dot" id="authDot"></span><svg class="glyph" aria-hidden="true"><use href="#i-settings"></use></svg></button>
       <button class="icon-btn" id="statsBtn" aria-label="통계"><svg class="glyph" aria-hidden="true"><use href="#i-stats"></use></svg></button>
       <button class="icon-btn" id="searchToggle" aria-label="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg></button>
@@ -58,7 +65,35 @@
   </div>
 </header>
 
-<main id="libraryView">
+<!-- One-tap reconnect banner (v1.4): shown over any screen when the Google token is about to expire or expired -->
+<div class="reconnect-banner" id="reconnectBanner" role="status" aria-live="polite">
+  <span class="rb-dot" aria-hidden="true"></span>
+  <span class="rb-txt" id="reconnectTxt">세션이 만료됐어요</span>
+  <button class="rb-btn" id="reconnectBtn" type="button">다시 연결</button>
+</div>
+
+<!-- Home (v1.4): the default landing screen -->
+<section class="home-view" id="homeView" aria-label="홈">
+  <div class="home-hero" id="homeHero">
+    <div class="home-hero-glow" aria-hidden="true"></div>
+    <img class="home-hero-bg" id="homeHeroBg" alt="" draggable="false">
+    <div class="home-hero-scrim" aria-hidden="true"></div>
+    <div class="home-hero-body">
+      <div class="hh-kicker">MOCHA GALLERY</div>
+      <div class="hh-total mono-num" id="homeTotal">—</div>
+      <div class="hh-unit">개의 사진 · 움짤 · 영상</div>
+      <div class="hh-stats" id="homeStats"></div>
+    </div>
+  </div>
+  <div class="home-quick" id="homeQuick" aria-label="빠른 탐색"></div>
+  <div class="home-sec-hdr">
+    <div class="home-sec-title">그룹</div>
+    <div class="home-sec-sub mono-num" id="homeGroupCount"></div>
+  </div>
+  <div class="home-groups" id="homeGroups"></div>
+</section>
+
+<main id="libraryView" class="hidden">
   <div class="hero-wrap" id="heroWrap">
     <div class="hero-card">
       <img class="hero-bg" id="heroBg" alt="" draggable="false">
@@ -154,7 +189,8 @@
 </div>
 
 <nav class="dock" aria-label="탭">
-  <button data-tab="library" class="active" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-image"></use></svg>보관함</button>
+  <button data-tab="home" class="active" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg>홈</button>
+  <button data-tab="library" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-image"></use></svg>보관함</button>
   <button data-tab="albums" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-grid"></use></svg>앨범</button>
   <button data-tab="collections" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-layers"></use></svg>컬렉션</button>
   <button data-tab="favs" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-heart"></use></svg>하트</button>
@@ -192,9 +228,12 @@
       <div class="set-row">
         <button class="set-btn blue" id="loginBtn" type="button">Google 로그인</button>
         <button class="set-btn" id="logoutBtn" type="button">로그아웃</button>
+        <button class="set-btn" id="switchAcctBtn" type="button" title="기억된 계정을 지우고 다른 Google 계정을 고릅니다">계정 변경</button>
         <button class="set-btn" id="installBtn" type="button" style="display:none;">앱으로 설치</button>
       </div>
+      <div class="kv" style="margin-top:2px;"><span>기억된 계정 (login_hint)</span><b id="loginHintTxt">—</b></div>
       <p class="set-note">읽기 전용 권한(drive.readonly)만 요청해요. 토큰은 이 기기(localStorage)에 저장돼 앱을 껐다 켜도 최대 1시간(Google 보안 한도) 자동 유지되고, 다른 서버로 보내지 않아요.</p>
+      <p class="set-note">Google 보안 정책상 서버 없는 앱은 토큰을 백그라운드에서 자동 연장(Refresh Token)할 수 없어요. 대신 로그인한 계정을 이 기기에만 기억해 두고, 만료 직전·만료 시 화면 위에 뜨는 <b>다시 연결</b> 한 번으로 계정 선택 없이 바로 이어서 봐요. 다른 계정으로 바꾸려면 <b>계정 변경</b>을 누르세요.</p>
     </div>
 
     <div class="set-sec">
@@ -238,6 +277,17 @@
     </div>
 
     <div class="set-sec">
+      <div class="set-h">🔄 앱 업데이트</div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.4.0</b></div>
+      <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
+      <div class="set-row" style="margin-top:10px;">
+        <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
+        <button class="set-btn" id="forceRefreshBtn" type="button">강제 새로고침 (캐시 초기화)</button>
+      </div>
+      <p class="set-note">앱을 열거나 다시 돌아올 때 새 버전을 자동으로 확인하고, 새 버전이 준비되면 자동으로 한 번만 새로고침해요. 옛 버전 화면(앱 셸·서비스워커 캐시)이 계속 보이면 <b>강제 새로고침</b>을 누르세요. (사진 목록 캐시는 유지돼요)</p>
+    </div>
+
+    <div class="set-sec">
       <div class="set-h">📱 앱처럼 쓰기</div>
       <p class="set-note" style="margin-top:0;">Chrome 오른쪽 위 <b>⋮ → 홈 화면에 추가</b>를 누르면 독립 앱(PWA)으로 열려요. 이 앱은 Pickle 미니앱과 달리 용량·크레딧 제한 없이 드라이브와 직접 통신해요.</p>
     </div>
@@ -264,6 +314,16 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.4 <span class="ver-pill" style="margin-left:4px;">홈 · 다시 연결 · 자동 업데이트 · 모션</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>진짜 홈(메인 화면)</b>: 앱에 들어오면 항상 홈이 먼저 보여요. 아카이브 규모 히어로, <b>전체 보기 · 사진 · 움짤 · 영상 · 즐겨찾기 · 직접제작 v2 · 직접제작 단독</b> 빠른 탐색, 그룹 카드 그리드(대표 썸네일 lazy 로드, 없으면 모노그램 그라데이션).</li>
+        <li><b>특정 멤버 고정 시작 수정</b>: 이전에 마지막으로 보던 화면(lastView)이나 인덱스 첫 추천(featured[0])으로 바로 들어가던 문제를 없앴어요. 그룹·멤버 상세는 홈에서 1탭으로 들어가요.</li>
+        <li><b>원탭 다시 연결 + login_hint</b>: 로그인한 계정을 이 기기에만 기억하고, 토큰이 10분 내 만료되거나 만료(401)되면 화면을 유지한 채 상단 배너에 <b>다시 연결</b> 버튼 1개를 띄워요.</li>
+        <li><b>서비스워커 자동 업데이트</b>: <code>updateViaCache: 'none'</code> + <code>reg.update()</code>, 새 버전 <code>installed</code> 시 <code>skipWaiting()</code>, <code>controllerchange</code> 때 안전하게 1회 새로고침(무한 루프 방지 플래그). 설정에 <b>강제 새로고침 (캐시 초기화)</b> 버튼 추가.</li>
+        <li><b>쫀득한 모션</b>: 화면 전환·홈 stagger 등장·카드/칩 눌림 스프링·썸네일 페이드인·시트 slide-up·라이트박스 scale-fade·배너/토스트 slide-fade. GPU(<code>transform</code>/<code>opacity</code>)만 사용, 모션 축소 설정 존중.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.3 <span class="ver-pill" style="margin-left:4px;">폴더 자동 분류 · 파일명 접두사</span></div>
@@ -354,6 +414,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.3.0" defer></script>
+<script src="app.js?v=1.4.0" defer></script>
 </body>
 </html>

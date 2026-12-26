@@ -2,7 +2,7 @@
  * v1.4.0: network-first shell + automatic update flow (SKIP_WAITING message listener, clients.claim).
  * The page registers with { updateViaCache: 'none' } and reloads once on controllerchange. */
 const VERSION = 'mg-pwa-v1.4.0';
-const SHELL = ['./', './index.html', './app.css?v=1.4.0&b=2', './app.js?v=1.4.0&b=2', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const SHELL = ['./', './index.html', './app.css?v=1.4.0&b=3', './app.js?v=1.4.0&b=3', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};

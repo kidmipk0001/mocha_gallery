@@ -540,7 +540,7 @@
     base: [], list: [], total: 0, rendered: 0,
     contextKey: '', allLoaded: false, allItems: null,
     loadSeq: 0, initialized: false,
-    libraryEver: false, preSearch: null,
+    allContextChosen: false, preSearch: null,
     selectMode: false, selected: new Set(),
     lbIdx: -1, slideTimer: null,
     ctxItem: null, ctxIdx: -1,
@@ -1156,14 +1156,14 @@
     const m = manifestRef(); if (!m) return;
     strip.appendChild(chip2l('전체', fmtNum(m.total), !state.grp && !state.searchMode, () => {
       if (state.searchMode) exitSearchMode(false);
-      state.tab = 'library'; state.libraryEver = true; state.grp = ''; state.mem = ''; state.q = ''; state.col = '';
+      state.tab = 'library'; state.allContextChosen = true; state.grp = ''; state.mem = ''; state.q = ''; state.col = '';
       showView('library'); setActiveDock('library');
       renderGroupStrip(); renderMemberStrip(); ensureContext();
     }));
     for (const g of m.groups) {
       strip.appendChild(chip2l(g.g, fmtNum(g.n), state.grp === g.g && !state.searchMode, () => {
         if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.libraryEver = true; state.grp = g.g; state.mem = ''; state.col = '';
+        state.tab = 'library'; state.allContextChosen = false; state.grp = g.g; state.mem = ''; state.col = '';
         showView('library'); setActiveDock('library');
         renderGroupStrip(); renderMemberStrip(); ensureContext();
       }));
@@ -1621,7 +1621,7 @@
     if (state.selectMode) exitSelect(true);
     if (state.searchMode) exitSearchMode(false);
     if (key === 'favs') { switchTab('favs'); return; }
-    state.tab = 'library'; state.libraryEver = true;
+    state.tab = 'library'; state.allContextChosen = true;
     state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.q = '';
     state.contextKey = '';
     if (key === 'all') state.kind = '';
@@ -1641,7 +1641,7 @@
     if (!manifestRef()) return;
     if (state.selectMode) exitSelect(true);
     if (state.searchMode) exitSearchMode(false);
-    state.tab = 'library'; state.libraryEver = true;
+    state.tab = 'library'; state.allContextChosen = false;
     state.col = ''; state.grp = grp; state.mem = mem || ''; state.src = ''; state.ver = ''; state.q = '';
     state.kind = kind || '사진';
     state.contextKey = '';
@@ -1715,11 +1715,10 @@
     // library
     if (state.searchMode) exitSearchMode(false);
     // First entry with no context yet: land on the biggest group instead of loading the whole archive.
-    if (!state.libraryEver && !state.grp && !state.col) {
+    if (!state.allContextChosen && !state.grp && !state.col) {
       const g = defaultLibraryGroup();
       if (g) { state.grp = g.g; state.mem = ''; state.kind = state.kind || '사진'; }
     }
-    state.libraryEver = true;
     state.tab = 'library'; setActiveDock('library'); showView('library');
     setDeckMode('library');
     syncKindSeg(); renderGroupStrip(); renderMemberStrip();
@@ -1787,7 +1786,7 @@
       b.appendChild(meta);
       b.onclick = () => {
         if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.libraryEver = true; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
+        state.tab = 'library'; state.allContextChosen = false; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
         state.kind = ''; state.q = ''; state.contextKey = '';
         syncV1Toggle();
         setActiveDock('library'); showView('library'); setDeckMode('library');
@@ -1822,7 +1821,8 @@
     hideLoadBar();
     const pre = state.preSearch; state.preSearch = null;
     if (refresh && pre && pre.tab === 'home') {
-      // search was started from Home → go back to Home
+      // search was started from Home → go back to Home, keeping the library context the search temporarily cleared
+      state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
       state.tab = 'home'; setActiveDock('home'); showView('home'); refreshHomeLive();
       try { window.scrollTo(0, 0); } catch (_) {}
       return;
@@ -1849,7 +1849,8 @@
     if (state.tab !== 'library') { state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library'); }
     if (state.selectMode) exitSelect(true);
     state.searchMode = true; state.q = q; state.col = ''; state.grp = ''; state.mem = '';
-    state.libraryEver = true;
+    // searching from Home / Albums / Collections / Hearts covers every kind (no stale photo-only filter)
+    if (!state.preSearch || state.preSearch.tab !== 'library') { state.kind = ''; syncKindSeg(); }
     const runId = ++state.searchRun;
     state.base = []; state.list = []; state.total = 0;
     renderGroupStrip(); renderMemberStrip(); syncKindSeg();
@@ -2487,7 +2488,7 @@
         const g = defaultLibraryGroup();
         if (g) { state.grp = g.g; state.mem = ''; }
       }
-      state.libraryEver = true;
+      state.allContextChosen = false;
       state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library');
       state.sort = 'random'; syncSortBtn();
       renderGroupStrip(); renderMemberStrip();

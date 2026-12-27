@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.5.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.6.0
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -9,6 +9,11 @@
  * - v1.4: Home landing screen, one-tap reconnect banner with login_hint, service worker auto-update.
  * - v1.5: MD5 incremental index cache, real pinch-zoom/pan/double-tap lightbox, hearts JSON/Drive
  *   backup-restore, random viewing feed, batch hearts in multi-select, big-shard progress + swipe stability.
+ * - v1.6: direct-made shorts (모카/직접제작 [v2]·[단독]) fully separated from the collected archive
+ *   (scope switch, separate home section/collections/stats, dedicated search & random pools, badges),
+ *   archive-wide newest-first search with top-400 heap, search kind restriction fix + race guard,
+ *   lightbox scroll lock / swipe-while-loading / real neighbor image preload, active chip auto-center,
+ *   precomputed sources + sort skip, shard fetch auto-retry, download progress rAF throttle.
  */
 (function () {
   'use strict';
@@ -40,7 +45,7 @@
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -48,6 +53,11 @@
   const FAVS_BACKUP_NAME = 'favs_backup.json';
   const MAX_INLINE_BYTES = 80 * 1024 * 1024; // videos larger than 80MB open in Drive instead of in-app blob
   const PAGE = 60;
+  // v1.6: directly-made shorts live in 모카/직접제작 ([v2] made_v2 · [단독] made_solo). They are kept
+  // out of every collected-archive (수집) view/stat/search and shown in their own 🎬 직접제작 scope.
+  const MADE_KEYS = ['made_v2', 'made_solo'];
+  const MADE_VER_OF_KEY = { made_v2: 'v2', made_solo: 'solo' };
+  const MADE_KEY_OF_VER = { v2: 'made_v2', solo: 'made_solo' };
   const IDX_FOLDER_NAME = '앱인덱스';
   const LS = {
     clientId: 'mocha.clientId',
@@ -306,7 +316,7 @@
   async function driveFetchBlob(fileId, opts) {
     opts = opts || {};
     const res = await authFetch(`${DRIVE_API}/files/${enc(fileId)}?alt=media&supportsAllDrives=true`, { signal: opts.signal });
-    if (!res.ok) throw new Error('drive_media_' + res.status);
+    if (!res.ok) { const err = new Error('drive_media_' + res.status); err.status = res.status; throw err; }
     return readBlobFromResponse(res, opts);
   }
 
@@ -333,6 +343,8 @@
     expected: new Map(),   // chunk name -> { md5, size, b, n }
     chunkMd5s: {},         // cached chunk name -> md5 (persisted in IDB meta)
     syncStats: null,       // last incremental sync result
+    made: null,            // v1.6: direct-made stats { n, bytes, kinds, groups, groupKinds, mems, sources, keys }
+    madeItems: null,       // v1.6: direct-made items (newest first) loaded from made collection chunks
 
     async init(onStatus) {
       this.mode = CFG.indexMode;
@@ -518,16 +530,35 @@
         if (rec && rec.blob && (!md5 || rec.md5 === md5)) { blob = rec.blob; fromCache = true; }
       } catch (_) {}
       if (!blob) {
-        if (this.mode === 'local') {
-          const res = await fetch('data/' + name);
-          if (!res.ok) throw new Error('chunk_http_' + res.status + ' ' + name);
-          blob = await readBlobFromResponse(res, { expectedSize: exp ? exp.size : 0, onProgress: (got, total) => { if (onProgress) onProgress(got, total, 'download'); } });
-        } else {
-          const f = this.files.get(name);
-          if (!f) throw new Error('chunk_missing ' + name);
-          const expectedSize = parseInt(f.size || '0', 10) || (exp ? exp.size : 0) || 0;
-          blob = await driveFetchBlob(f.id, { onProgress, expectedSize });
+        // v1.6: transient network / Drive 5xx errors are retried up to 2 times (0.5s → 2s backoff)
+        // before giving up, so one flaky mobile request no longer breaks the whole group screen.
+        const attempts = 3;
+        let lastErr = null;
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+          try {
+            if (this.mode === 'local') {
+              const res = await fetch('data/' + name, { cache: 'no-store' });
+              if (!res.ok) { const err = new Error('chunk_http_' + res.status + ' ' + name); err.status = res.status; throw err; }
+              blob = await readBlobFromResponse(res, { expectedSize: exp ? exp.size : 0, onProgress: (got, total) => { if (onProgress) onProgress(got, total, 'download', attempt); } });
+            } else {
+              const f = this.files.get(name);
+              if (!f) throw new Error('chunk_missing ' + name);
+              const expectedSize = parseInt(f.size || '0', 10) || (exp ? exp.size : 0) || 0;
+              blob = await driveFetchBlob(f.id, { onProgress: (got, total) => { if (onProgress) onProgress(got, total, 'download', attempt); }, expectedSize });
+            }
+            lastErr = null;
+            break;
+          } catch (e) {
+            lastErr = e; blob = null;
+            if (e instanceof AuthError || (e && e.name === 'AbortError')) throw e;
+            const st = Number(e && e.status) || 0;
+            if (st && st >= 400 && st < 500 && st !== 429) throw e; // permanent client error: no retry
+            if (attempt >= attempts) break;
+            if (onProgress) onProgress(0, 0, 'retry', attempt);
+            await sleep(500 * attempt * attempt);
+          }
         }
+        if (!blob && lastErr) throw lastErr;
         // persist with its md5 (fire-and-forget so JSON parsing can start immediately)
         const rec = { blob, md5, ts: Date.now(), size: blob.size || 0 };
         const self = this;
@@ -549,8 +580,66 @@
     async clearChunkCache() {
       await IDB.clear('chunks').catch(() => {});
       this.chunkMd5s = {};
+      this.madeItems = null;
       try { await IDB.put('meta', 'chunkMd5s', {}); await IDB.del('meta', 'manifestCache'); } catch (_) {}
       this.mem.clear();
+    },
+
+    /* v1.6: 🎬 직접제작 쇼츠 data (made_v2 · made_solo) — kept apart from the collected archive.
+     * Stats come from the small made collection chunks (2.2 MB), or from manifest.made when a future
+     * export build provides the summary directly. Items are sorted newest-first once and reused. */
+    buildMadeStats(items) {
+      const stats = { n: items.length, bytes: 0, kinds: {}, groups: {}, groupKinds: {}, mems: {}, sources: {}, keys: MADE_KEYS.slice() };
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        stats.bytes += Number(it.size) || 0;
+        stats.kinds[it.kind] = (stats.kinds[it.kind] || 0) + 1;
+        stats.groups[it.grp] = (stats.groups[it.grp] || 0) + 1;
+        const gk = stats.groupKinds[it.grp] || (stats.groupKinds[it.grp] = {});
+        gk[it.kind] = (gk[it.kind] || 0) + 1;
+        const mm = stats.mems[it.grp] || (stats.mems[it.grp] = {});
+        mm[it.mem] = (mm[it.mem] || 0) + 1;
+        const s = it.src || classifySource(it.name);
+        stats.sources[s] = (stats.sources[s] || 0) + 1;
+      }
+      return stats;
+    },
+
+    async loadMadeItems(onStatus) {
+      const m = this.manifest;
+      if (!m) return [];
+      const cols = (m.collections || []).filter((c) => isMadeCol(c.k));
+      if (!cols.length) { this.madeItems = []; return this.madeItems; }
+      const items = [];
+      for (const c of cols) {
+        const d = await this.getChunk(c.f, (got, total, phase) => { if (onStatus) onStatus('made', got, total, phase, c); });
+        const arr = (d && d.items) || [];
+        for (let j = 0; j < arr.length; j++) {
+          const it = tupleToItem(arr[j], arr[j][9] || '');
+          if (!it.col) it.col = c.k;
+          items.push(it);
+        }
+      }
+      items.sort(cmpNewest);
+      this.madeItems = items;
+      if (!this.made) this.made = this.buildMadeStats(items);
+      return items;
+    },
+
+    async loadMadeData(onStatus) {
+      const m = this.manifest;
+      if (!m) return null;
+      if (m.made && typeof m.made === 'object' && m.made.n != null && m.made.groups) {
+        // future export builds carry the made summary in manifest.json — no chunk download needed for counts
+        this.made = {
+          n: Number(m.made.n) || 0, bytes: Number(m.made.bytes) || 0, kinds: m.made.kinds || {},
+          groups: m.made.groups || {}, groupKinds: m.made.groupKinds || {}, mems: m.made.mems || {},
+          sources: m.made.sources || {}, keys: m.made.keys || MADE_KEYS.slice(),
+        };
+        return this.made;
+      }
+      await this.loadMadeItems(onStatus);
+      return this.made;
     },
   };
 
@@ -660,15 +749,21 @@
   }
 
   /* ───────────────────────────── item model ───────────────────────────── */
+  // v1.6: direct-made short identification — made items carry col=made_v2|made_solo and ver=v2|solo
+  function isMadeCol(c) { return c === 'made_v2' || c === 'made_solo'; }
+  function isMadeTuple(t) { return isMadeCol(t && t[8]) || (t && (t[7] === 'v2' || t[7] === 'solo')); }
+  function isMadeItem(it) { return !!it && (isMadeCol(it.col) || it.ver === 'v2' || it.ver === 'solo'); }
+  function cmpNewest(a, b) { return a.dt > b.dt ? -1 : a.dt < b.dt ? 1 : (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); }
+
   // tuple: [id, parent, mem, kind, name, size, dt, ver, col, (grp in collection chunks)]
   function tupleToItem(t, grp) {
     return {
       id: t[0], parent: t[1], mem: t[2], kind: t[3], name: t[4], size: t[5], dt: t[6], ver: t[7] || '', col: t[8] || '',
-      grp: grp || t[9] || '',
+      grp: grp || t[9] || '', src: classifySource(t[4]),
     };
   }
   function slimItem(it) {
-    return { id: it.id, parent: it.parent, grp: it.grp, mem: it.mem, kind: it.kind, name: it.name, size: it.size, dt: it.dt, ver: it.ver || '', col: it.col || '' };
+    return { id: it.id, parent: it.parent, grp: it.grp, mem: it.mem, kind: it.kind, name: it.name, size: it.size, dt: it.dt, ver: it.ver || '', col: it.col || '', src: it.src || '' };
   }
   function mediaType(it) {
     const e = extOf(it.name);
@@ -715,6 +810,7 @@
   const prefs = loadPrefs();
   const state = {
     tab: 'home',
+    scope: 'archive', // v1.6: 'archive' (수집 아카이브) | 'made' (🎬 직접제작 쇼츠)
     grp: '', mem: '', kind: '사진', src: '', ver: '', col: '',
     hideV1: prefs.hideV1 !== false,
     sort: 'newest',
@@ -722,7 +818,7 @@
     square: !!prefs.square,
     hd: !!prefs.hd,
     searchMode: false, q: '', searchRun: 0,
-    base: [], list: [], total: 0, rendered: 0,
+    base: [], list: [], total: 0, rendered: 0, baseOrder: '',
     contextKey: '', allLoaded: false, allItems: null,
     loadSeq: 0, initialized: false,
     allContextChosen: false, preSearch: null,
@@ -997,6 +1093,19 @@
           else if (stage === 'manifest-cached') setGateProgress(false, '캐시된 인덱스 확인 중…');
         });
       }
+      // v1.6: load the direct-made short (🎬 직접제작) statistics so the collected archive never counts them
+      if (!Index.made) {
+        setGateProgress(true, '🎬 직접제작 쇼츠 구분 준비 중…');
+        try {
+          await Index.loadMadeData((stage, got, total) => {
+            if (total) {
+              const f = clamp(got / total, 0, 1);
+              setGateProgress(false, `🎬 직접제작 쇼츠 구분 준비 중… ${Math.round(f * 100)}%`);
+              $('gateFill').style.width = Math.round(f * 100) + '%';
+            }
+          });
+        } catch (e) { if (e instanceof AuthError) throw e; }
+      }
       hideGate();
       initUIFromManifest();
       // v1.4: the app always opens on the Home screen (never a restored last view / featured member)
@@ -1021,12 +1130,12 @@
 
   function initUIFromManifest() {
     const m = Index.manifest;
-    $('totalSub').textContent = `총 ${fmtNum(m.total)}건 · ${m.totalGB}GB · 사진 ${fmtNum(m.kinds['사진'])} · 움짤 ${fmtNum(m.kinds['움짤'])} · 영상 ${fmtNum(m.kinds['영상'])}`;
+    $('totalSub').textContent = `수집 ${fmtNum(archiveTotal())} · 제작 ${fmtNum(madeTotal())} · ${(archiveBytes() / 1e9).toFixed(1)}GB`;
     // v1.4: do NOT restore lastView and do NOT auto-open featured[0]/groups[0].
     // The Home screen is the entry point and library context starts empty until the user picks a group/chip.
     state.initialized = true;
     syncKindSeg();
-    renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
+    renderScopeRow(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
     syncSortBtn(); syncAspectBtn(); syncDensityBtn(); syncV1Toggle();
     $('densityBtn').textContent = state.cols + '열';
     $('aspectBtn').textContent = state.square ? '1:1' : '3:4';
@@ -1092,6 +1201,62 @@
     return m.collections.find((c) => c.k === state.col) || null;
   }
 
+  /* v1.6: collected archive (수집) vs direct-made shorts (🎬 직접제작) counting helpers.
+   * Made items stay out of every archive count; if Index.made failed to load we fall back to the
+   * manifest's made collection totals so the archive total is still exact. */
+  function madeTotal() {
+    if (Index.made && Index.made.n != null) return Index.made.n;
+    const m = manifestRef();
+    if (!m) return 0;
+    return (m.collections || []).filter((c) => isMadeCol(c.k)).reduce((a, c) => a + (c.n || 0), 0);
+  }
+  function madeBytes() { return (Index.made && Number(Index.made.bytes)) || 0; }
+  function madeKinds() {
+    if (Index.made && Index.made.kinds && Object.keys(Index.made.kinds).length) return Index.made.kinds;
+    const n = madeTotal();
+    return n ? { '움짤': n } : {}; // current index: every made short is a WebP 움짤
+  }
+  function archiveTotal() { const m = manifestRef(); return m ? Math.max(0, (m.total || 0) - madeTotal()) : 0; }
+  function archiveBytes() { const m = manifestRef(); return m ? Math.max(0, (Number(m.totalBytes) || 0) - madeBytes()) : 0; }
+  function archiveKinds() {
+    const m = manifestRef(); const out = { '사진': 0, '움짤': 0, '영상': 0 }; if (!m) return out;
+    const mk = madeKinds();
+    for (const k of ['사진', '움짤', '영상']) out[k] = Math.max(0, ((m.kinds && m.kinds[k]) || 0) - (mk[k] || 0));
+    return out;
+  }
+  function groupMadeCount(g) { return (Index.made && Index.made.groups && Index.made.groups[g.g]) || 0; }
+  function groupArchiveCount(g) { return Math.max(0, (g.n || 0) - groupMadeCount(g)); }
+  function groupMadeKinds(g) {
+    if (Index.made && Index.made.groupKinds && Index.made.groupKinds[g.g]) return Index.made.groupKinds[g.g];
+    const n = groupMadeCount(g); return n ? { '움짤': n } : {};
+  }
+  function groupArchiveKinds(g) {
+    const out = { '사진': 0, '움짤': 0, '영상': 0 }; const mk = groupMadeKinds(g);
+    for (const k of ['사진', '움짤', '영상']) out[k] = Math.max(0, ((g.k && g.k[k]) || 0) - (mk[k] || 0));
+    return out;
+  }
+  function memMadeCount(g, mem) { return (Index.made && Index.made.mems && Index.made.mems[g.g] && Index.made.mems[g.g][mem]) || 0; }
+  function memArchiveCount(g, mem, cnt) { return Math.max(0, (cnt || 0) - memMadeCount(g, mem)); }
+  function archiveSources() {
+    const m = manifestRef(); if (!m) return [];
+    const ms = (Index.made && Index.made.sources) || {};
+    return (m.sources || []).map((s) => ({ s: s.s, n: Math.max(0, (s.n || 0) - (ms[s.s] || 0)) })).filter((s) => s.n > 0);
+  }
+  function madeCollectionCard(k) {
+    const m = manifestRef(); if (!m) return null;
+    const cols = m.collections || [];
+    const byK = cols.find((c) => c.k === k);
+    if (byK) return byK;
+    const ver = k === 'made_v2' ? 'v2' : 'solo';
+    return { k, label: ver === 'v2' ? '직접제작 v2' : '단독 제작', sub: '', n: 0, f: 'c_' + k + '.json', ver };
+  }
+  function verLabelOf(colKey, ver) {
+    const m = manifestRef();
+    const c = m && (m.collections || []).find((x) => x.k === (colKey || MADE_KEY_OF_VER[ver] || ''));
+    if (c) return c.label.replace(/^[^\w가-힣]+/u, '').trim() || c.label;
+    return ver === 'solo' ? '단독' : (ver || '');
+  }
+
   function partBytesOf(part) {
     const f = Index.files.get(part.f);
     return parseInt(part.b, 10) || (f ? parseInt(f.size || '0', 10) : 0) || 0;
@@ -1102,6 +1267,7 @@
   function loadBarText(pr, label) {
     const pct = Math.round(clamp(pr.frac, 0, 1) * 100);
     const mb = `${fmtMB(pr.got)} / ${fmtMB(pr.partTotal || pr.totalBytes || 0)}`;
+    if (pr.phase === 'retry') return `${label} 연결이 흔들려 다시 시도 중… (${pr.attempt || 1}회)`;
     if (pr.phase === 'parse') return `${label} 인덱스 해석 중… ${fmtMB(pr.partTotal || pr.got)}`;
     if (pr.phase === 'cache') return `${label} 캐시에서 불러오는 중… ${fmtMB(pr.partTotal || pr.got)}`;
     if (pr.phase === 'mem') return `${label} 준비 중…`;
@@ -1117,12 +1283,12 @@
     let doneBytes = 0;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i], partBytes = sizes[i];
-      const d = await Index.getChunk(part.f, (got, total, phase) => {
+      const d = await Index.getChunk(part.f, (got, total, phase, attempt) => {
         if (!onProgress) return;
         const t = Math.max(partBytes, total || 0) || got || 0;
         const used = (phase === 'parse' || phase === 'cache' || phase === 'mem') ? t : Math.min(got, t);
         const frac = totalBytes ? (doneBytes + used) / totalBytes : (parts.length ? (i + (t ? clamp(got / t, 0, 1) : 0)) / parts.length : 0);
-        onProgress({ i, n: parts.length, got: used, partTotal: t, doneBytes, totalBytes, frac, phase, group: group.g });
+        onProgress({ i, n: parts.length, got: used, partTotal: t, doneBytes, totalBytes, frac, phase, attempt: attempt || 0, group: group.g });
       });
       for (let j = 0; j < d.items.length; j++) items.push(tupleToItem(d.items[j], group.g));
       doneBytes += partBytes;
@@ -1139,12 +1305,12 @@
     const out = [];
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i], partBytes = sizes[i];
-      const d = await Index.getChunk(part.f, (got, total, phase) => {
+      const d = await Index.getChunk(part.f, (got, total, phase, attempt) => {
         if (!onProgress) return;
         const t = Math.max(partBytes, total || 0) || got || 0;
         const used = (phase === 'parse' || phase === 'cache' || phase === 'mem') ? t : Math.min(got, t);
         const frac = totalBytes ? (doneBytes + used) / totalBytes : 0;
-        onProgress({ i, n: parts.length, got: used, partTotal: t, doneBytes, totalBytes, frac, phase, group: group.g });
+        onProgress({ i, n: parts.length, got: used, partTotal: t, doneBytes, totalBytes, frac, phase, attempt: attempt || 0, group: group.g });
       });
       for (let j = 0; j < d.items.length; j++) out.push(d.items[j]);
       doneBytes += partBytes;
@@ -1161,10 +1327,50 @@
       hideLoadBar();
       state.contextKey = 'favs';
       state.base = Object.values(getFavs()).reverse();
+      state.baseOrder = '';
       recompute();
       return;
     }
     if (state.searchMode) { recompute(); return; }
+
+    // v1.6: 🎬 직접제작 쇼츠 scope — reads only the two made collection chunks, never the full archive
+    if (state.scope === 'made') {
+      const key = 'made';
+      if (state.contextKey !== key || !Index.madeItems) {
+        state.contextKey = key;
+        state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
+        updateTitle(); renderGridEmptyLoading('🎬 직접제작 쇼츠를 불러오는 중…');
+        showLoadBar(true, '🎬 직접제작 쇼츠 불러오는 중…');
+        try {
+          if (!Index.madeItems) {
+            await Index.loadMadeItems((stage, got, total, phase, c) => {
+              if (seq !== state.loadSeq) return;
+              if (phase === 'retry') { paintLoad(0, '🎬 직접제작 쇼츠 연결이 흔들려 다시 시도 중…'); return; }
+              const t = Math.max(total || 0, (Index.expected.get(c && c.f) || {}).size || 0) || got || 0;
+              const lbl = '🎬 직접제작 쇼츠 불러오는 중…';
+              if (phase === 'parse') paintLoad(1, `${lbl} 해석 중… ${fmtMB(t)}`);
+              else if (phase === 'cache' || phase === 'mem') paintLoad(1, `${lbl} 캐시에서 불러오는 중…`);
+              else paintLoad(t ? clamp(got / t, 0, 1) : 0, `${lbl} ${t ? Math.round(clamp(got / t, 0, 1) * 100) + '% · ' : ''}${fmtMB(got)} / ${fmtMB(t)}`);
+            });
+          }
+          if (seq !== state.loadSeq) return;
+          state.base = Index.madeItems || [];
+          state.baseOrder = 'newest';
+          if (!Index.made) Index.made = Index.buildMadeStats(state.base);
+        } catch (e) {
+          if (seq !== state.loadSeq) return;
+          hideLoadBar();
+          if (e instanceof AuthError) { onAuthLost(); return; }
+          renderGridMessage('직접제작 쇼츠를 불러오지 못했어요: ' + escapeHtml(e.message || e), true);
+          return;
+        }
+      }
+      hideLoadBar();
+      if (Index.madeItems) state.base = Index.madeItems;
+      state.baseOrder = 'newest';
+      recompute();
+      return;
+    }
 
     if (state.grp) {
       const g = currentGroup();
@@ -1172,7 +1378,7 @@
       const key = 'g:' + g.slug;
       if (state.contextKey !== key) {
         state.contextKey = key;
-        state.base = []; state.list = []; state.total = 0; state.rendered = 0;
+        state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
         updateTitle(); renderGridEmptyLoading('인덱스를 불러오는 중…');
         showLoadBar(true, `‘${g.g}’ 인덱스 불러오는 중…`);
         try {
@@ -1182,6 +1388,7 @@
           });
           if (seq !== state.loadSeq) return;
           state.base = items;
+          state.baseOrder = 'newest'; // group chunks are dt DESC, name ASC
         } catch (e) {
           if (seq !== state.loadSeq) return;
           hideLoadBar();
@@ -1201,12 +1408,13 @@
       const key = 'c:' + c.k;
       if (state.contextKey !== key) {
         state.contextKey = key;
-        state.base = []; state.list = []; state.total = 0; state.rendered = 0;
+        state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
         updateTitle(); renderGridEmptyLoading('컬렉션을 불러오는 중…');
         showLoadBar(true, `컬렉션 ‘${c.label}’ 불러오는 중…`);
         try {
-          const d = await Index.getChunk(c.f, (got, total, phase) => {
+          const d = await Index.getChunk(c.f, (got, total, phase, attempt) => {
             if (seq !== state.loadSeq) return;
+            if (phase === 'retry') { paintLoad(0, `컬렉션 ‘${c.label}’ 연결이 흔들려 다시 시도 중… (${attempt || 1}회)`); return; }
             const t = Math.max(total || 0, (Index.expected.get(c.f) || {}).size || 0) || got || 0;
             let txt;
             if (phase === 'parse') txt = `컬렉션 ‘${c.label}’ 해석 중… ${fmtMB(t)}`;
@@ -1216,6 +1424,7 @@
           });
           if (seq !== state.loadSeq) return;
           state.base = d.items.map((t) => tupleToItem(t, t[9] || ''));
+          state.baseOrder = 'newest'; // collection chunks are dt DESC, name ASC
         } catch (e) {
           if (seq !== state.loadSeq) return;
           hideLoadBar();
@@ -1233,6 +1442,7 @@
     if (state.allLoaded && state.allItems) {
       state.contextKey = 'all';
       state.base = state.allItems;
+      state.baseOrder = '';
       hideLoadBar();
       recompute();
       return;
@@ -1256,13 +1466,14 @@
       for (let ji = 0; ji < jobs.length; ji++) {
         if (seq !== state.loadSeq) return;
         const g = jobs[ji].g, part = jobs[ji].part, partBytes = sizes[ji] || 0;
-        const d = await Index.getChunk(part.f, (got, total, phase) => {
+        const d = await Index.getChunk(part.f, (got, total, phase, attempt) => {
           if (seq !== state.loadSeq) return;
           const t = Math.max(partBytes, total || 0) || got || 0;
           const used = (phase === 'parse' || phase === 'cache' || phase === 'mem') ? t : Math.min(got, t);
           const frac = totalBytes ? (doneBytes + used) / totalBytes : (ji + (t ? clamp(got / t, 0, 1) : 0)) / jobs.length;
           let txt;
-          if (phase === 'parse') txt = `전체 인덱스 해석 중… ${fmtMB(t)} (${g.g})`;
+          if (phase === 'retry') txt = `전체 인덱스 연결이 흔들려 다시 시도 중… (${attempt || 1}회) (${g.g})`;
+          else if (phase === 'parse') txt = `전체 인덱스 해석 중… ${fmtMB(t)} (${g.g})`;
           else if (phase === 'cache' || phase === 'mem') txt = `전체 인덱스 캐시에서 불러오는 중… (${g.g})`;
           else txt = `전체 인덱스 불러오는 중… ${Math.round(clamp(frac, 0, 1) * 100)}% · ${fmtMB(doneBytes + used)} / ${fmtMB(totalBytes)} (${g.g})`;
           paintLoad(frac, txt);
@@ -1271,7 +1482,7 @@
         doneBytes += partBytes;
       }
       if (seq !== state.loadSeq) return;
-      state.allItems = all; state.allLoaded = true; state.base = all;
+      state.allItems = all; state.allLoaded = true; state.base = all; state.baseOrder = '';
       hideLoadBar();
       recompute();
     } catch (e) {
@@ -1299,7 +1510,7 @@
       if (wasGroup && !hadGrp) {
         // leaving a group-sampled random feed via a filter/count change: reload that group as the normal library context
         state.grp = gName || ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = '';
-        state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0;
+        state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
         updateTitle();
         ensureContext();
         return;
@@ -1307,6 +1518,7 @@
     }
     const q = state.searchMode ? state.q.trim().toLowerCase() : '';
     const favMode = state.tab === 'favs';
+    const scope = state.scope === 'made' ? 'made' : 'archive';
     const hideV1 = !favMode && state.hideV1 && state.ver !== 'v1' && state.col !== 'made_v1';
     const src = favMode ? '' : state.src;
     const arr = [];
@@ -1314,6 +1526,9 @@
     for (let i = 0; i < base.length; i++) {
       const it = base[i];
       if (!favMode) {
+        // v1.6: collected archive (수집) and direct-made shorts (🎬 직접제작) never mix outside the hearts tab
+        const made = isMadeItem(it);
+        if (scope === 'made' ? !made : made) continue;
         if (state.col && it.col !== state.col) continue;
         if (state.grp && it.grp !== state.grp) continue;
         if (state.mem && it.mem !== state.mem) continue;
@@ -1321,7 +1536,10 @@
       }
       if (state.kind && it.kind !== state.kind) continue;
       if (hideV1 && it.ver === 'v1') continue;
-      if (src && classifySource(it.name) !== src) continue;
+      if (src) {
+        const isrc = it.src || (it.src = classifySource(it.name));
+        if (isrc !== src) continue;
+      }
       if (q) {
         const nm = it.name.toLowerCase();
         if (nm.indexOf(q) < 0 && (it.mem || '').toLowerCase().indexOf(q) < 0 && (it.grp || '').toLowerCase().indexOf(q) < 0) continue;
@@ -1329,11 +1547,12 @@
       arr.push(it);
     }
     if (state.sort === 'largest') arr.sort((a, b) => (b.size || 0) - (a.size || 0));
-    else if (state.sort === 'oldest') arr.sort((a, b) => a.dt < b.dt ? -1 : a.dt > b.dt ? 1 : (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    else if (state.sort === 'oldest') arr.sort((a, b) => -cmpNewest(a, b));
     else if (state.sort === 'random') {
       for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
-    } else {
-      arr.sort((a, b) => a.dt > b.dt ? -1 : a.dt < b.dt ? 1 : (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    } else if (state.baseOrder !== 'newest') {
+      // filtered subsequences of a dt-DESC base stay in newest order — skip the 100k-item sort (v1.6)
+      arr.sort(cmpNewest);
     }
     state.list = arr;
     state.total = arr.length;
@@ -1347,8 +1566,13 @@
     let title = '';
     if (state.random.active) title = '🎲 랜덤 감상 · ' + (state.random.label || '전체');
     else if (state.tab === 'favs') title = '하트 보관함';
-    else if (state.searchMode) title = '“' + state.q + '” 검색';
-    else {
+    else if (state.searchMode) title = '“' + state.q + '” 검색' + (state.scope === 'made' ? ' · 🎬 직접제작' : '');
+    else if (state.scope === 'made') {
+      const parts = ['🎬 직접제작 쇼츠'];
+      if (state.grp && state.mem) parts.push(state.grp + ' · ' + state.mem);
+      else if (state.grp) parts.push(state.grp);
+      title = parts.join(' · ');
+    } else {
       const parts = [];
       if (state.col) { const c = currentCollection(); parts.push(c ? c.label : state.col); }
       if (state.grp && state.mem) parts.push(state.grp + ' · ' + state.mem);
@@ -1378,7 +1602,7 @@
 
   /* ───────────────────────────── hero ───────────────────────────── */
   let heroSeq = 0;
-  function heroKey() { return 'hero_' + (state.grp || 'all') + '_' + (state.mem || 'all'); }
+  function heroKey() { return 'hero_' + state.scope + '_' + (state.grp || 'all') + '_' + (state.mem || 'all'); }
   function getHeroPin() {
     try { const map = JSON.parse(localStorage.getItem(LS.hero) || '{}'); const p = map[heroKey()]; return (p && p.id) ? p : null; } catch (_) { return null; }
   }
@@ -1398,6 +1622,7 @@
     const m = manifestRef();
     if (!m) return;
     let title = '전체 보관함';
+    const isMadeScope = state.scope === 'made';
     if (state.random.active) {
       title = '🎲 랜덤 감상';
       $('heroTitle').textContent = title;
@@ -1406,18 +1631,30 @@
       paintHero((state.list[0] && state.list[0].id) || '', (state.list[0] && state.list[0].parent) || '');
       return;
     }
+    else if (isMadeScope) {
+      title = '🎬 직접제작 쇼츠';
+      if (state.grp && state.mem) title += ' · ' + state.grp + ' · ' + state.mem;
+      else if (state.grp) title += ' · ' + state.grp;
+      else if (state.ver) title += ' · ' + verLabelOf('', state.ver);
+    }
     else if (state.col) { const c = currentCollection(); title = c ? c.label : state.col; }
     else if (state.grp && state.mem) title = state.grp + ' · ' + state.mem;
     else if (state.grp) title = state.grp;
     $('heroTitle').removeAttribute('title');
     $('heroTitle').textContent = title;
-    $('heroSub').textContent = fmtNum(state.total) + ' items';
+    $('heroSub').textContent = fmtNum(state.total) + ' items · ' + (isMadeScope ? '직접제작 쇼츠' : '수집 아카이브');
     const pinned = getHeroPin();
     const feat = state.mem ? (m.featured || []).find((f) => f.g === state.grp && (f.m || '') === state.mem) : null;
     const grpObj = state.grp ? m.groups.find((g) => g.g === state.grp) : null;
     const colObj = state.col ? currentCollection() : null;
     let coverId = '', coverP = '';
     if (pinned) { coverId = pinned.id; coverP = pinned.parent || ''; }
+    else if (isMadeScope) {
+      const mc = madeCollectionCard(MADE_KEY_OF_VER[state.ver] || 'made_v2');
+      if (!state.grp && mc && mc.cover) { coverId = mc.cover; coverP = mc.coverP || ''; }
+      else if (state.list[0]) { coverId = state.list[0].id; coverP = state.list[0].parent; }
+      else if (mc && mc.cover) { coverId = mc.cover; coverP = mc.coverP || ''; }
+    }
     else if (feat && feat.cover) { coverId = feat.cover; coverP = feat.coverP || ''; }
     else if (grpObj && grpObj.cover) { coverId = grpObj.cover; coverP = grpObj.coverP || ''; }
     else if (colObj && colObj.cover) { coverId = colObj.cover; coverP = colObj.coverP || ''; }
@@ -1454,11 +1691,115 @@
     return b;
   }
 
+  // v1.6: keep the active chip visible when a strip is rebuilt (e.g. opening 키키 from Home used to leave
+  // its chip at x=460 outside the 59..377 strip on a 390px phone). Horizontal scroll only — never the page.
+  function centerActiveChip(strip) {
+    if (!strip) return;
+    const act = strip.querySelector('.chip.active');
+    if (!act) return;
+    try {
+      const sr = strip.getBoundingClientRect(), ar = act.getBoundingClientRect();
+      if (ar.left < sr.left + 6 || ar.right > sr.right - 16) {
+        const target = strip.scrollLeft + (ar.left - sr.left) - Math.max(8, (sr.width - ar.width) / 2);
+        strip.scrollLeft = Math.max(0, target);
+      }
+    } catch (_) {}
+  }
+
+  /* v1.6: 구분 switch — 수집 아카이브 ↔ 🎬 직접제작 쇼츠 */
+  function renderScopeRow() {
+    const seg = $('scopeSeg'); if (!seg) return;
+    const ab = seg.querySelector('[data-scope="archive"]'), mb = seg.querySelector('[data-scope="made"]');
+    if (ab) {
+      ab.classList.toggle('active', state.scope !== 'made');
+      ab.innerHTML = '<span class="sc-nm">수집 아카이브</span><span class="sc-cnt mono-num">' + fmtNum(archiveTotal()) + '</span>';
+    }
+    if (mb) {
+      mb.classList.toggle('active', state.scope === 'made');
+      mb.innerHTML = '<span class="sc-nm">🎬 직접제작</span><span class="sc-cnt mono-num">' + fmtNum(madeTotal()) + '</span>';
+    }
+  }
+
+  function applyDeckScope() {
+    const favs = state.tab === 'favs';
+    if (favs) return;
+    const made = state.scope === 'made';
+    const m = manifestRef();
+    $('scopeRow').classList.remove('hidden');
+    $('groupRow').classList.remove('hidden');
+    $('sourceRow').classList.toggle('hidden', made);
+    const showVer = made || !!(m && (m.v1Count || 0) > 0);
+    $('verRow').classList.toggle('hidden', !showVer);
+    $('v1Toggle').style.display = made ? 'none' : '';
+    syncKindSeg();
+  }
+
+  function switchScope(scope) {
+    scope = scope === 'made' ? 'made' : 'archive';
+    if (state.scope === scope && !state.searchMode) return;
+    if (state.selectMode) exitSelect(true);
+    if (state.searchMode) exitSearchMode(false);
+    if (state.random.active) leaveRandomForNav();
+    state.scope = scope; state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.q = '';
+    state.kind = scope === 'made' ? '' : '사진';
+    state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
+    state.tab = 'library';
+    if (scope === 'archive') {
+      // land on the biggest collected group instead of loading the whole 383k archive
+      state.allContextChosen = false;
+      const g = defaultLibraryGroup(); if (g) state.grp = g.g;
+    } else state.allContextChosen = true;
+    renderScopeRow(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); syncKindSeg(); syncV1Toggle(); applyDeckScope();
+    setActiveDock('library'); showView('library'); setDeckMode('library');
+    updateTitle();
+    ensureContext();
+  }
+
+  // v1.6: dedicated entry into the 🎬 직접제작 쇼츠 scope (Home quick card / made collection cards)
+  function openMade(opts) {
+    opts = opts || {};
+    if (!manifestRef()) return;
+    if (state.selectMode) exitSelect(true);
+    if (state.searchMode) exitSearchMode(false);
+    if (state.random.active) leaveRandomForNav();
+    state.tab = 'library'; state.scope = 'made'; state.allContextChosen = true;
+    state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = opts.ver || ''; state.q = '';
+    state.kind = '';
+    state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
+    setActiveDock('library'); showView('library');
+    renderScopeRow(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); syncKindSeg(); syncV1Toggle(); applyDeckScope();
+    setDeckMode('library');
+    try { window.scrollTo(0, 0); } catch (_) {}
+    ensureContext();
+  }
+
   function renderGroupStrip() {
     const strip = $('groupStrip');
     strip.textContent = '';
     const m = manifestRef(); if (!m) return;
-    strip.appendChild(chip2l('전체', fmtNum(m.total), !state.grp && !state.searchMode && !state.random.active, () => {
+    if (state.scope === 'made') {
+      strip.appendChild(chip2l('전체', fmtNum(madeTotal()), !state.grp && !state.searchMode && !state.random.active, () => {
+        if (state.searchMode) exitSearchMode(false);
+        if (state.random.active) leaveRandomForNav();
+        state.tab = 'library'; state.allContextChosen = true; state.grp = ''; state.mem = ''; state.q = '';
+        showView('library'); setActiveDock('library');
+        renderGroupStrip(); renderMemberStrip(); ensureContext();
+      }));
+      const gs = (m.groups || []).map((g) => ({ g, n: groupMadeCount(g) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
+      for (const x of gs) {
+        const g = x.g;
+        strip.appendChild(chip2l(g.g, fmtNum(x.n), state.grp === g.g && !state.searchMode, () => {
+          if (state.searchMode) exitSearchMode(false);
+          if (state.random.active) leaveRandomForNav();
+          state.tab = 'library'; state.allContextChosen = false; state.grp = g.g; state.mem = ''; state.q = '';
+          showView('library'); setActiveDock('library');
+          renderGroupStrip(); renderMemberStrip(); ensureContext();
+        }));
+      }
+      centerActiveChip(strip);
+      return;
+    }
+    strip.appendChild(chip2l('전체', fmtNum(archiveTotal()), !state.grp && !state.searchMode && !state.random.active, () => {
       if (state.searchMode) exitSearchMode(false);
       if (state.random.active) leaveRandomForNav();
       state.tab = 'library'; state.allContextChosen = true; state.grp = ''; state.mem = ''; state.q = ''; state.col = '';
@@ -1466,7 +1807,7 @@
       renderGroupStrip(); renderMemberStrip(); ensureContext();
     }));
     for (const g of m.groups) {
-      strip.appendChild(chip2l(g.g, fmtNum(g.n), state.grp === g.g && !state.searchMode, () => {
+      strip.appendChild(chip2l(g.g, fmtNum(groupArchiveCount(g)), state.grp === g.g && !state.searchMode, () => {
         if (state.searchMode) exitSearchMode(false);
         if (state.random.active) leaveRandomForNav();
         state.tab = 'library'; state.allContextChosen = false; state.grp = g.g; state.mem = ''; state.col = '';
@@ -1474,13 +1815,17 @@
         renderGroupStrip(); renderMemberStrip(); ensureContext();
       }));
     }
+    centerActiveChip(strip);
   }
 
   function renderMemberStrip() {
     const row = $('memberRow'), strip = $('memberStrip');
     const g = state.grp ? currentGroup() : null;
     if (!g || state.tab === 'favs' || state.searchMode) { row.classList.add('hidden'); strip.textContent = ''; return; }
-    const mems = g.mem || [];
+    const made = state.scope === 'made';
+    const mems = made
+      ? (g.mem || []).map((p) => [p[0], memMadeCount(g, p[0])]).filter((p) => p[1] > 0).sort((a, b) => b[1] - a[1])
+      : (g.mem || []).map((p) => [p[0], memArchiveCount(g, p[0], p[1])]);
     if (!mems.length) { row.classList.add('hidden'); return; }
     row.classList.remove('hidden');
     strip.textContent = '';
@@ -1495,12 +1840,14 @@
         state.mem = mem; renderMemberStrip(); renderGroupStrip(); ensureContext();
       }));
     }
+    centerActiveChip(strip);
   }
 
   function renderSourceStrip() {
     const strip = $('sourceStrip');
     strip.textContent = '';
     const m = manifestRef(); if (!m) return;
+    if (state.scope === 'made') return; // made shorts have no collection source
     const mk = (label, key) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1510,12 +1857,14 @@
       return b;
     };
     strip.appendChild(mk('전체 출처', ''));
-    for (const s of (m.sources || [])) strip.appendChild(mk('#' + s.s, s.s));
+    for (const s of archiveSources()) strip.appendChild(mk('#' + s.s, s.s));
+    centerActiveChip(strip);
   }
 
   function renderVerStrip() {
     const strip = $('verStrip');
     strip.textContent = '';
+    if (state.scope !== 'made') return; // v2 / 단독 are direct-made versions — archive scope never shows them
     for (const v of VERS) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1524,6 +1873,7 @@
       b.onclick = () => { state.ver = v.key; renderVerStrip(); syncV1Toggle(); recompute(); };
       strip.appendChild(b);
     }
+    centerActiveChip(strip);
   }
   function syncV1Toggle() {
     const b = $('v1Toggle');
@@ -1535,7 +1885,14 @@
     $('sortBtn').textContent = s.label;
   }
   function syncKindSeg() {
-    qsa('#kindSeg button').forEach((b) => b.classList.toggle('active', (b.dataset.kind || '') === (state.kind || '')));
+    const made = state.scope === 'made';
+    qsa('#kindSeg button').forEach((b) => {
+      const k = b.dataset.kind || '';
+      const hide = made && (k === '사진' || k === '영상');
+      b.hidden = hide;
+      b.classList.toggle('active', k === (state.kind || ''));
+    });
+    $('kindSeg').classList.toggle('seg-2', made);
   }
   function syncAspectBtn() { $('aspectBtn').textContent = state.square ? '1:1' : '3:4'; $('aspectBtn').classList.toggle('on', state.square); }
   function syncDensityBtn() { $('densityBtn').textContent = state.cols + '열'; }
@@ -1551,6 +1908,13 @@
           }
         }
       }, { rootMargin: '700px 0px' })
+    : null;
+
+  // v1.6: pause the looping Ken-Burns animation of scrolled-out motion tiles (less GPU/battery, smoother scroll)
+  const motionIO = ('IntersectionObserver' in window)
+    ? new IntersectionObserver((entries) => {
+        for (const e of entries) e.target.classList.toggle('motion-paused', !e.isIntersecting);
+      }, { rootMargin: '160px 0px' })
     : null;
 
   let gridSentinel = null;
@@ -1626,6 +1990,7 @@
       let msg;
       if (state.tab === 'favs') msg = '아직 하트 누른 항목이 없어요.<br>마음에 드는 사진에서 하트를 눌러 담아 둬!';
       else if (state.searchMode) msg = '검색 결과가 없어요.';
+      else if (state.scope === 'made') msg = '조건에 맞는 🎬 직접제작 쇼츠가 없어요.<br>그룹·버전 필터를 바꿔 보세요.';
       else msg = '조건에 맞는 항목이 없어요.<br>필터를 바꿔 보되, v1 구형이 궁금하면 <b>v1 숨김</b>을 꺼 보세요.';
       grid.innerHTML = gridMsgHtml(msg);
       return;
@@ -1684,6 +2049,7 @@
     tile.dataset.id = it.id;
     const isSel = state.selected.has(it.id);
     tile.className = tileClass(it) + (isSel ? ' selected' : '');
+    if (motionIO && it.kind !== '사진') motionIO.observe(tile);
 
     // Long-press → floating context popover
     let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
@@ -1733,10 +2099,16 @@
       tile.appendChild(play);
     } else if (it.kind === '움짤') {
       const badge = document.createElement('span');
-      const ext = extOf(it.name);
-      const label = (ext === 'webp' || ext === 'gif' || ext === 'apng') ? ext.toUpperCase() : '움짤';
-      badge.className = 'tile-badge gif-badge' + (label === 'WEBP' ? ' ext-webp' : label === 'GIF' ? ' ext-gif' : '');
-      badge.textContent = label;
+      if (isMadeItem(it)) {
+        // v1.6: direct-made shorts are always marked so they cannot be mistaken for collected items (e.g. in Hearts)
+        badge.className = 'tile-badge made-badge';
+        badge.textContent = '🎬 제작';
+      } else {
+        const ext = extOf(it.name);
+        const label = (ext === 'webp' || ext === 'gif' || ext === 'apng') ? ext.toUpperCase() : '움짤';
+        badge.className = 'tile-badge gif-badge' + (label === 'WEBP' ? ' ext-webp' : label === 'GIF' ? ' ext-gif' : '');
+        badge.textContent = label;
+      }
       tile.appendChild(badge);
     }
 
@@ -1930,12 +2302,13 @@
   const RANDOM_BATCH = 120;
   function pickRandomGroup() {
     const m = manifestRef(); if (!m || !m.groups || !m.groups.length) return null;
-    const gs = m.groups.filter((g) => (g.n || 0) > 0);
+    // v1.6: archive random feed weights groups by collected count only (made shorts are excluded)
+    const gs = m.groups.map((g) => ({ g, n: groupArchiveCount(g) })).filter((x) => x.n > 0);
     if (!gs.length) return null;
-    const total = gs.reduce((a, g) => a + (g.n || 0), 0);
+    const total = gs.reduce((a, x) => a + x.n, 0);
     let r = Math.random() * total;
-    for (const g of gs) { r -= (g.n || 0); if (r <= 0) return g; }
-    return gs[gs.length - 1];
+    for (const x of gs) { r -= x.n; if (r <= 0) return x.g; }
+    return gs[gs.length - 1].g;
   }
   function sampleRawTuples(raw, k, seen, grpName, out) {
     const n = raw ? raw.length : 0; if (!n) return 0;
@@ -1992,9 +2365,19 @@
     if (state.random.busy) { toast('랜덤 뽑는 중이에요…', 1200); return; }
     const prev = state.random;
     const wantReroll = !!opts.reroll && prev.active;
+    const madeScope = state.scope === 'made';
     let source = 'group', pool = null, raw = null, label = '', grpName = '';
     const inList = state.tab === 'library' && !prev.active && Array.isArray(state.list) && state.list.length >= 12 && state.list.length <= 300000 && !state.searchMode;
-    if (wantReroll && prev.source === 'list' && prev.pool) {
+    if (madeScope) {
+      // v1.6: direct-made random feed samples only direct-made shorts
+      source = 'list';
+      if (wantReroll && prev.source === 'list' && prev.pool) { pool = prev.pool; label = prev.label; }
+      else if (inList) { pool = state.list.slice(); label = '🎬 직접제작' + (state.grp ? ' · ' + state.grp : ''); }
+      else {
+        if (!Index.madeItems) { try { await Index.loadMadeItems(); } catch (e) { if (e instanceof AuthError) onAuthLost(); toast('직접제작 쇼츠를 불러오지 못했어요'); return; } }
+        pool = (Index.madeItems || []).slice(); label = '🎬 직접제작 쇼츠';
+      }
+    } else if (wantReroll && prev.source === 'list' && prev.pool) {
       source = 'list'; pool = prev.pool; label = prev.label;
     } else if (inList && !opts.forceGroup) {
       source = 'list'; pool = state.list.slice();
@@ -2011,6 +2394,7 @@
           paintLoad(pr.frac, loadBarText(pr, `🎲 ‘${g.g}’`));
         });
         if (gen !== state.random.gen) return;
+        raw = raw.filter((t) => !isMadeTuple(t)); // archive feed never samples direct-made shorts
       } catch (e) {
         if (e instanceof AuthError) onAuthLost();
         hideLoadBar();
@@ -2029,10 +2413,10 @@
     state.random = { active: true, source, grp: source === 'group' ? grpName : state.grp, label, raw, pool, seen, busy: false, gen: genWas };
     state.allContextChosen = true;
     state.tab = 'library'; state.q = '';
-    if (source === 'group') { state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.kind = ''; state.contextKey = 'random'; state.base = out; }
+    if (source === 'group') { state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.kind = ''; state.contextKey = 'random'; state.base = out; state.baseOrder = ''; }
     state.list = out; state.total = out.length; state.rendered = 0;
     setActiveDock('library'); showView('library'); setDeckMode('library');
-    syncKindSeg(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
+    syncKindSeg(); renderScopeRow(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
     hideLoadBar();
     updateTitle(); renderGrid(true); updateHero();
     try { window.scrollTo(0, 0); } catch (_) {}
@@ -2107,33 +2491,35 @@
     (m.collections || []).forEach((c) => { byK[c.k] = c; });
     const madeV2 = byK.made_v2 ? (byK.made_v2.n || 0) : 0;
     const madeSolo = byK.made_solo ? (byK.made_solo.n || 0) : 0;
+    const madeAll = madeTotal();
+    const ak = archiveKinds();
+    const archTotal = archiveTotal();
 
-    // hero numbers
-    $('homeTotal').textContent = fmtNum(m.total);
+    // hero numbers — collected archive only; direct-made shorts are counted separately (v1.6)
+    $('homeTotal').textContent = fmtNum(archTotal);
     const hs = $('homeStats'); hs.textContent = '';
-    const addStat = (label, val) => {
-      const s = document.createElement('span'); s.className = 'hh-stat';
+    const addStat = (label, val, cls) => {
+      const s = document.createElement('span'); s.className = 'hh-stat' + (cls ? ' ' + cls : '');
       const i = document.createElement('i'); i.textContent = label;
       const b = document.createElement('b'); b.className = 'mono-num'; b.textContent = val;
       s.appendChild(i); s.appendChild(b); hs.appendChild(s);
     };
-    addStat('사진', fmtNum(m.kinds && m.kinds['사진']));
-    addStat('움짤', fmtNum(m.kinds && m.kinds['움짤']));
-    addStat('영상', fmtNum(m.kinds && m.kinds['영상']));
-    addStat('직접제작', fmtNum(madeV2 + madeSolo));
-    addStat('용량', String(m.totalGB || 0) + ' GB');
+    addStat('사진', fmtNum(ak['사진']));
+    addStat('움짤', fmtNum(ak['움짤']));
+    addStat('영상', fmtNum(ak['영상']));
+    addStat('🎬 직접제작', fmtNum(madeAll), 'made');
+    addStat('용량', (archiveBytes() / 1e9).toFixed(1) + ' GB');
 
-    // quick navigation cards
+    // quick navigation cards (collected archive) + a separate direct-made entry
     const q = $('homeQuick'); q.textContent = '';
     const quick = [
-      { key: 'all', name: '전체 보기', cnt: m.total, ico: 'i-grid', cls: 'accent-white', wide: true },
-      { key: 'photo', name: '사진', cnt: m.kinds && m.kinds['사진'], ico: 'i-image', cls: 'accent-blue' },
-      { key: 'anim', name: '움짤', cnt: m.kinds && m.kinds['움짤'], ico: 'i-bolt', cls: 'accent-pink' },
-      { key: 'video', name: '영상', cnt: m.kinds && m.kinds['영상'], ico: 'i-video', cls: 'accent-teal' },
+      { key: 'all', name: '수집 전체 보기', cnt: archTotal, ico: 'i-grid', cls: 'accent-white', wide: true },
+      { key: 'photo', name: '사진', cnt: ak['사진'], ico: 'i-image', cls: 'accent-blue' },
+      { key: 'anim', name: '움짤', cnt: ak['움짤'], ico: 'i-bolt', cls: 'accent-pink' },
+      { key: 'video', name: '영상', cnt: ak['영상'], ico: 'i-video', cls: 'accent-teal' },
       { key: 'favs', name: '즐겨찾기', cnt: favCount, ico: 'i-heart', cls: 'accent-pink' },
-      { key: 'made_v2', name: '직접제작 v2', cnt: madeV2, ico: 'i-film', cls: 'accent-purple' },
-      { key: 'made_solo', name: '직접제작 단독', cnt: madeSolo, ico: 'i-star', cls: 'accent-gold' },
-      { key: 'random', name: '🎲 랜덤 감상', cnt: m.total, ico: 'i-shuffle', cls: 'random-banner', banner: true },
+      { key: 'made', name: '🎬 직접제작 쇼츠', cnt: madeAll, ico: 'i-film', cls: 'accent-purple span2' },
+      { key: 'random', name: '🎲 랜덤 감상', cnt: archTotal, ico: 'i-shuffle', cls: 'random-banner', banner: true },
     ];
     quick.forEach((it, i) => {
       const b = document.createElement('button'); b.type = 'button';
@@ -2152,17 +2538,51 @@
       q.appendChild(b);
     });
 
-    // group card grid (built once; covers lazy-load through IntersectionObserver)
+    // v1.6: dedicated 🎬 직접제작 쇼츠 section (separate from collected groups)
+    const hm = $('homeMade');
+    if (hm) {
+      hm.textContent = '';
+      $('madeSecSub').textContent = fmtNum(madeAll) + '개 · 수집 아카이브와 분리';
+      const madeCards = [
+        { k: 'made_v2', label: '직접제작 v2', sub: '8그룹 리메이크', n: madeV2, c: byK.made_v2 },
+        { k: 'made_solo', label: '단독 제작', sub: '하이라이트', n: madeSolo, c: byK.made_solo },
+      ];
+      madeCards.forEach((mc, i) => {
+        const b = document.createElement('button'); b.type = 'button';
+        b.className = 'group-card made-card' + (i < 4 ? ' top-in' : '');
+        b.style.setProperty('--i', String(i));
+        b.setAttribute('aria-label', '직접제작 ' + mc.label + ' ' + fmtNum(mc.n) + '개');
+        const gr = MONO_GRADS[(i + 4) % MONO_GRADS.length];
+        const mono = document.createElement('span'); mono.className = 'gc-mono'; mono.textContent = mc.k === 'made_v2' ? '🎬' : '💖';
+        mono.style.setProperty('--g1', gr[0]); mono.style.setProperty('--g2', gr[1]);
+        b.appendChild(mono);
+        const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; b.appendChild(img);
+        const scrim = document.createElement('span'); scrim.className = 'gc-scrim'; b.appendChild(scrim);
+        const tag = document.createElement('span'); tag.className = 'gc-made-tag'; tag.textContent = '🎬 직접제작 쇼츠'; b.appendChild(tag);
+        const meta = document.createElement('span'); meta.className = 'gc-meta';
+        const n1 = document.createElement('span'); n1.className = 'gc-name'; n1.textContent = mc.label;
+        const n2 = document.createElement('span'); n2.className = 'gc-cnt mono-num'; n2.textContent = fmtNum(mc.n) + '개';
+        const n3 = document.createElement('span'); n3.className = 'gc-break mono-num'; n3.textContent = mc.sub;
+        meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
+        b.appendChild(meta);
+        b.onclick = () => openMade({ ver: MADE_VER_OF_KEY[mc.k] || '' });
+        hm.appendChild(b);
+        if (mc.c && mc.c.cover) observeHomeCover(img, mc.c.cover, mc.c.coverP);
+      });
+    }
+
+    // group card grid (built once; covers lazy-load through IntersectionObserver) — collected archive only
     if (!homeBuilt) {
       homeBuilt = true;
       const wrap = $('homeGroups'); wrap.textContent = '';
-      const groups = (m.groups || []).slice().sort((a, b) => (b.n || 0) - (a.n || 0));
-      $('homeGroupCount').textContent = fmtNum(groups.length) + '개 그룹 · ' + fmtNum(m.total) + '개';
+      const groups = (m.groups || []).slice().sort((a, b) => groupArchiveCount(b) - groupArchiveCount(a));
+      $('homeGroupCount').textContent = fmtNum(groups.length) + '개 그룹 · ' + fmtNum(archTotal) + '개';
       groups.forEach((g, i) => {
         const b = document.createElement('button'); b.type = 'button';
         b.className = 'group-card' + (i < 10 ? ' top-in' : '');
         b.style.setProperty('--i', String(i));
-        b.setAttribute('aria-label', g.g + ' ' + fmtNum(g.n) + '개');
+        const gc = groupArchiveCount(g), gk = groupArchiveKinds(g);
+        b.setAttribute('aria-label', g.g + ' ' + fmtNum(gc) + '개');
         const gr = MONO_GRADS[hashStr(g.g) % MONO_GRADS.length];
         const mono = document.createElement('span'); mono.className = 'gc-mono'; mono.textContent = String(g.g || '?').slice(0, 1);
         mono.style.setProperty('--g1', gr[0]); mono.style.setProperty('--g2', gr[1]);
@@ -2171,9 +2591,9 @@
         const scrim = document.createElement('span'); scrim.className = 'gc-scrim'; b.appendChild(scrim);
         const meta = document.createElement('span'); meta.className = 'gc-meta';
         const n1 = document.createElement('span'); n1.className = 'gc-name'; n1.textContent = g.g;
-        const n2 = document.createElement('span'); n2.className = 'gc-cnt mono-num'; n2.textContent = fmtNum(g.n) + '개';
+        const n2 = document.createElement('span'); n2.className = 'gc-cnt mono-num'; n2.textContent = fmtNum(gc) + '개';
         const n3 = document.createElement('span'); n3.className = 'gc-break mono-num';
-        n3.textContent = '사진 ' + fmtNum(g.k && g.k['사진']) + ' · 움짤 ' + fmtNum(g.k && g.k['움짤']) + ' · 영상 ' + fmtNum(g.k && g.k['영상']);
+        n3.textContent = '사진 ' + fmtNum(gk['사진']) + ' · 움짤 ' + fmtNum(gk['움짤']) + ' · 영상 ' + fmtNum(gk['영상']);
         meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
         b.appendChild(meta);
         b.onclick = () => openGroup(g.g, '', '사진');
@@ -2202,22 +2622,21 @@
     if (!manifestRef()) return;
     if (state.selectMode) exitSelect(true);
     if (state.searchMode) exitSearchMode(false);
-    if (key === 'random') { if (state.random.active) leaveRandomForNav(); startRandomFeed({ forceGroup: true }); return; }
+    if (key === 'random') { state.scope = 'archive'; if (state.random.active) leaveRandomForNav(); startRandomFeed({ forceGroup: true }); return; }
     if (state.random.active) leaveRandomForNav();
     if (key === 'favs') { switchTab('favs'); return; }
-    state.tab = 'library'; state.allContextChosen = true;
+    if (key === 'made') { openMade({}); return; }
+    state.tab = 'library'; state.scope = 'archive'; state.allContextChosen = true;
     state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.q = '';
-    state.contextKey = '';
+    state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
     if (key === 'all') state.kind = '';
     else if (key === 'photo') state.kind = '사진';
     else if (key === 'anim') state.kind = '움짤';
     else if (key === 'video') state.kind = '영상';
-    else if (key === 'made_v2') { state.col = 'made_v2'; state.kind = ''; }
-    else if (key === 'made_solo') { state.col = 'made_solo'; state.kind = ''; }
-    syncKindSeg(); syncV1Toggle();
-    renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip();
+    renderScopeRow(); syncKindSeg(); syncV1Toggle();
+    renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); applyDeckScope();
     setActiveDock('library'); showView('library'); setDeckMode('library');
-    window.scrollTo(0, 0);
+    try { window.scrollTo(0, 0); } catch (_) {}
     ensureContext();
   }
 
@@ -2226,13 +2645,13 @@
     if (state.selectMode) exitSelect(true);
     if (state.searchMode) exitSearchMode(false);
     if (state.random.active) leaveRandomForNav();
-    state.tab = 'library'; state.allContextChosen = false;
+    state.tab = 'library'; state.scope = 'archive'; state.allContextChosen = false;
     state.col = ''; state.grp = grp; state.mem = mem || ''; state.src = ''; state.ver = ''; state.q = '';
     state.kind = kind || '사진';
-    state.contextKey = '';
+    state.contextKey = ''; state.baseOrder = '';
     setActiveDock('library'); showView('library'); setDeckMode('library');
-    syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
-    window.scrollTo(0, 0);
+    renderScopeRow(); syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip(); applyDeckScope();
+    try { window.scrollTo(0, 0); } catch (_) {}
     ensureContext();
   }
 
@@ -2246,6 +2665,7 @@
       state.favPrevKind = null;
       syncKindSeg();
     }
+    state.scope = 'archive';
     state.tab = 'home';
     setActiveDock('home');
     showView('home', !!opts.animate);
@@ -2280,15 +2700,18 @@
     }
     if (tab === 'albums') {
       if (state.searchMode) exitSearchMode(false);
+      state.scope = 'archive';
       state.tab = 'albums'; setActiveDock('albums'); showView('albums'); renderAlbums(); window.scrollTo(0, 0); return;
     }
     if (tab === 'collections') {
       if (state.searchMode) exitSearchMode(false);
+      state.scope = 'archive';
       state.tab = 'collections'; setActiveDock('collections'); showView('collections'); renderCollections(); window.scrollTo(0, 0); return;
     }
     if (tab === 'favs') {
       if (state.searchMode) exitSearchMode(false);
       if (state.tab !== 'favs') state.favPrevKind = state.kind;
+      state.scope = 'archive';
       state.tab = 'favs'; setActiveDock('favs'); showView('library');
       $('searchWrap').classList.remove('open'); syncSearchClear();
       $('searchInput').value = '';
@@ -2299,8 +2722,12 @@
       ensureContext();
       return;
     }
-    // library
+    // library — tapping the 보관함 dock tab always returns to the collected archive (v1.6)
     if (state.searchMode) exitSearchMode(false);
+    if (state.scope === 'made') {
+      state.scope = 'archive'; state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.kind = '사진';
+      state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = ''; state.allContextChosen = false;
+    }
     // First entry with no context yet: land on the biggest group instead of loading the whole archive.
     if (!state.allContextChosen && !state.grp && !state.col) {
       const g = defaultLibraryGroup();
@@ -2308,18 +2735,19 @@
     }
     state.tab = 'library'; setActiveDock('library'); showView('library');
     setDeckMode('library');
-    syncKindSeg(); renderGroupStrip(); renderMemberStrip();
+    renderScopeRow(); syncKindSeg(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); applyDeckScope();
     window.scrollTo(0, 0);
     ensureContext();
   }
 
   function setDeckMode(mode) {
     const favs = mode === 'favs';
+    $('scopeRow').classList.toggle('hidden', favs);
     $('groupRow').classList.toggle('hidden', favs);
     $('sourceRow').classList.toggle('hidden', favs);
     $('verRow').classList.toggle('hidden', favs);
     if (favs) $('memberRow').classList.add('hidden');
-    else renderMemberStrip();
+    else { renderMemberStrip(); applyDeckScope(); }
     $('heroWrap').classList.toggle('hidden', favs);
   }
 
@@ -2327,7 +2755,7 @@
     const ag = $('albumGrid');
     ag.textContent = '';
     const m = manifestRef(); if (!m) return;
-    $('albumCount').textContent = fmtNum(m.groups.length) + '개 그룹';
+    $('albumCount').textContent = fmtNum(m.groups.length) + '개 그룹 · 수집 ' + fmtNum(archiveTotal()) + '개';
     m.groups.forEach((g, i) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2339,9 +2767,10 @@
       const scrim = document.createElement('div'); scrim.className = 'scrim'; b.appendChild(scrim);
       const meta = document.createElement('div'); meta.className = 'meta';
       const n1 = document.createElement('div'); n1.className = 'grp-name'; n1.textContent = g.g;
-      const n2 = document.createElement('div'); n2.className = 'grp-cnt mono-num'; n2.textContent = fmtNum(g.n) + '개';
+      const n2 = document.createElement('div'); n2.className = 'grp-cnt mono-num'; n2.textContent = fmtNum(groupArchiveCount(g)) + '개';
       const n3 = document.createElement('div'); n3.className = 'grp-break mono-num';
-      n3.textContent = `사진 ${fmtNum(g.k && g.k['사진'])} · 움짤 ${fmtNum(g.k && g.k['움짤'])} · 영상 ${fmtNum(g.k && g.k['영상'])}`;
+      const gk = groupArchiveKinds(g);
+      n3.textContent = `사진 ${fmtNum(gk['사진'])} · 움짤 ${fmtNum(gk['움짤'])} · 영상 ${fmtNum(gk['영상'])}`;
       meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
       b.appendChild(meta);
       b.onclick = () => openGroup(g.g, '', '사진');
@@ -2351,12 +2780,41 @@
   }
 
   function renderCollections() {
-    const cg = $('collectionGrid');
-    cg.textContent = '';
     const m = manifestRef(); if (!m) return;
     const cols = m.collections || [];
-    $('colCount').textContent = fmtNum(cols.length) + '개 컬렉션';
-    cols.forEach((c, i) => {
+    const madeCols = cols.filter((c) => isMadeCol(c.k));
+    const pickCols = cols.filter((c) => !isMadeCol(c.k));
+    $('colCount').textContent = `총 ${fmtNum(cols.length)}개 · 🎬 직접제작 ${madeCols.length} · 수집 ${pickCols.length}`;
+
+    // v1.6: 🎬 직접제작 쇼츠 collections are separated from the collected event collections
+    const mg = $('madeCollectionGrid');
+    mg.textContent = '';
+    const msub = $('madeColSub'); if (msub) msub.textContent = fmtNum(madeTotal()) + '개 · 수집 아카이브와 분리';
+    madeCols.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'album-card col-card made-col-card';
+      b.style.animationDelay = Math.min(i * 30, 200) + 'ms';
+      const img = document.createElement('img');
+      img.alt = c.label; img.decoding = 'async';
+      b.appendChild(img);
+      const scrim = document.createElement('div'); scrim.className = 'scrim'; b.appendChild(scrim);
+      const tag = document.createElement('div'); tag.className = 'made-col-tag'; tag.textContent = '🎬 직접제작 쇼츠'; b.appendChild(tag);
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const n1 = document.createElement('div'); n1.className = 'grp-name'; n1.textContent = (c.label || '').replace(/^[^\w가-힣]+/u, '').trim() || c.label;
+      const n2 = document.createElement('div'); n2.className = 'col-sub'; n2.textContent = c.sub || '';
+      const n3 = document.createElement('div'); n3.className = 'grp-cnt mono-num'; n3.textContent = fmtNum(c.n) + '개';
+      meta.appendChild(n1); meta.appendChild(n2); meta.appendChild(n3);
+      b.appendChild(meta);
+      b.onclick = () => openMade({ ver: MADE_VER_OF_KEY[c.k] || '' });
+      mg.appendChild(b);
+      paintCardImage(img, c.cover, c.coverP);
+    });
+
+    const cg = $('collectionGrid');
+    cg.textContent = '';
+    const psub = $('pickColSub'); if (psub) psub.textContent = `${pickCols.length}개 · 수집 ${fmtNum(archiveTotal())}개`;
+    pickCols.forEach((c, i) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'album-card col-card';
@@ -2373,11 +2831,12 @@
       b.appendChild(meta);
       b.onclick = () => {
         if (state.searchMode) exitSearchMode(false);
-        state.tab = 'library'; state.allContextChosen = false; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
-        state.kind = ''; state.q = ''; state.contextKey = '';
-        syncV1Toggle();
+        if (state.random.active) leaveRandomForNav();
+        state.tab = 'library'; state.scope = 'archive'; state.allContextChosen = false; state.col = c.k; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
+        state.kind = ''; state.q = ''; state.contextKey = ''; state.baseOrder = '';
+        syncV1Toggle(); renderScopeRow();
         setActiveDock('library'); showView('library'); setDeckMode('library');
-        syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
+        syncKindSeg(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip(); applyDeckScope();
         window.scrollTo(0, 0);
         ensureContext();
       };
@@ -2407,17 +2866,23 @@
     $('searchInput').value = ''; syncSearchClear();
     hideLoadBar();
     const pre = state.preSearch; state.preSearch = null;
+    const restore = () => {
+      if (!pre) return;
+      state.scope = pre.scope === 'made' ? 'made' : 'archive';
+      state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
+      state.contextKey = ''; state.baseOrder = '';
+    };
     if (refresh && pre && pre.tab === 'home') {
       // search was started from Home → go back to Home, keeping the library context the search temporarily cleared
-      state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
+      restore();
       state.tab = 'home'; setActiveDock('home'); showView('home'); refreshHomeLive();
+      renderScopeRow();
       try { window.scrollTo(0, 0); } catch (_) {}
       return;
     }
     if (refresh && pre) {
-      state.grp = pre.grp; state.mem = pre.mem; state.kind = pre.kind; state.col = pre.col; state.src = pre.src; state.ver = pre.ver;
-      state.contextKey = '';
-      syncKindSeg(); syncV1Toggle(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip();
+      restore();
+      renderScopeRow(); syncKindSeg(); syncV1Toggle(); renderSourceStrip(); renderVerStrip(); renderGroupStrip(); renderMemberStrip(); applyDeckScope();
       if (pre.tab === 'albums') { switchTab('albums'); return; }
       if (pre.tab === 'collections') { switchTab('collections'); return; }
       if (pre.tab === 'favs') { switchTab('favs'); return; }
@@ -2425,77 +2890,139 @@
       ensureContext();
       return;
     }
-    state.contextKey = '';
-    if (refresh) { renderGroupStrip(); renderMemberStrip(); ensureContext(); }
+    state.contextKey = ''; state.baseOrder = '';
+    if (refresh) { renderScopeRow(); renderGroupStrip(); renderMemberStrip(); applyDeckScope(); ensureContext(); }
   }
 
+  // v1.6 search rewrite:
+  //  · search always covers every kind (no stale 사진-only filter when started from the library)
+  //  · archive search scans ALL collected chunks and keeps the newest 400 matches (bounded heap), instead of
+  //    stopping at the first 400 matches of whatever group happened to be scanned first
+  //  · direct-made shorts are excluded from archive search and are searched in their own 🎬 scope
+  //  · cancels an in-flight group/collection load (loadSeq++) so a late chunk can never overwrite the results
   async function runSearch(qRaw) {
     const q = String(qRaw || '').trim();
     if (!q) { exitSearchMode(true); toast('검색어를 입력해 주세요'); return; }
     if (state.random.active) leaveRandomForNav();
-    if (!state.searchMode) state.preSearch = { tab: state.tab, grp: state.grp, mem: state.mem, kind: state.kind, col: state.col, src: state.src, ver: state.ver };
+    state.loadSeq++; // cancel any in-flight context load
+    if (!state.searchMode) {
+      state.preSearch = { tab: state.tab, scope: state.scope, grp: state.grp, mem: state.mem, kind: state.kind, col: state.col, src: state.src, ver: state.ver };
+    }
+    const pre = state.preSearch;
+    const searchScope = (pre && pre.tab === 'library' && pre.scope === 'made') ? 'made' : 'archive';
     if (state.tab !== 'library') { state.tab = 'library'; setActiveDock('library'); showView('library'); setDeckMode('library'); }
     if (state.selectMode) exitSelect(true);
-    state.searchMode = true; state.q = q; state.col = ''; state.grp = ''; state.mem = '';
-    state.contextKey = ''; // search results are not a library context — force a clean reload when leaving search
-    // searching from Home / Albums / Collections / Hearts covers every kind (no stale photo-only filter)
-    if (!state.preSearch || state.preSearch.tab !== 'library') { state.kind = ''; syncKindSeg(); }
+    state.searchMode = true; state.q = q; state.scope = searchScope;
+    state.col = ''; state.grp = ''; state.mem = ''; state.src = ''; state.ver = '';
+    state.kind = ''; // search spans every kind; exitSearchMode restores the previous kind
+    state.contextKey = ''; state.baseOrder = '';
     const runId = ++state.searchRun;
-    state.base = []; state.list = []; state.total = 0;
-    renderGroupStrip(); renderMemberStrip(); syncKindSeg();
+    state.base = []; state.list = []; state.total = 0; state.rendered = 0;
+    renderScopeRow(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); syncKindSeg(); applyDeckScope();
     updateTitle();
     const m = manifestRef(); if (!m) return;
     const ql = q.toLowerCase();
-    const score = (g) => {
-      let s = 0;
-      if (g.g.toLowerCase().indexOf(ql) >= 0) s += 4;
-      if ((g.mem || []).some((p) => p[0].toLowerCase().indexOf(ql) >= 0)) s += 2;
-      return s;
+    const MAX = 400;
+
+    if (searchScope === 'made') {
+      // 🎬 직접제작 scope: search the in-memory made shorts (newest first) — instant
+      if (!Index.madeItems) {
+        try { await Index.loadMadeItems(); } catch (e) { if (e instanceof AuthError) { onAuthLost(); return; } }
+        if (runId !== state.searchRun) return;
+      }
+      const picked = [];
+      for (const it of (Index.madeItems || [])) {
+        const nm = it.name.toLowerCase();
+        if (nm.indexOf(ql) >= 0 || (it.mem || '').toLowerCase().indexOf(ql) >= 0 || (it.grp || '').toLowerCase().indexOf(ql) >= 0) {
+          picked.push(it);
+          if (picked.length >= MAX) break;
+        }
+      }
+      hideLoadBar();
+      state.base = picked; state.baseOrder = 'newest';
+      recompute();
+      toast(picked.length >= MAX ? `🎬 직접제작 검색 상위 ${MAX}건 표시 — 검색어를 좁혀 보세요` : `🎬 직접제작 검색 결과 ${fmtNum(picked.length)}건`, 2800);
+      return;
+    }
+
+    // bounded min-heap (root = worst kept match) — keeps the newest MAX matches by (dt DESC, name ASC)
+    const tupCmp = (a, b) => (a[6] > b[6] ? -1 : a[6] < b[6] ? 1 : (a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0));
+    const heap = [];
+    const siftDown = (i) => {
+      const n = heap.length;
+      while (true) {
+        const l = i * 2 + 1, r = l + 1; let worst = i;
+        if (l < n && tupCmp(heap[l].t, heap[worst].t) > 0) worst = l;
+        if (r < n && tupCmp(heap[r].t, heap[worst].t) > 0) worst = r;
+        if (worst === i) break;
+        const tmp = heap[i]; heap[i] = heap[worst]; heap[worst] = tmp; i = worst;
+      }
     };
-    const groups = m.groups.slice().sort((a, b) => score(b) - score(a) || b.n - a.n);
-    const results = []; const MAX = 400;
-    let scanned = 0; const totalItems = m.total || 0;
+    const pushTop = (t, g) => {
+      if (heap.length < MAX) {
+        heap.push({ t, g }); let i = heap.length - 1;
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          if (tupCmp(heap[i].t, heap[p].t) > 0) { const tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp; i = p; } else break;
+        }
+      } else if (tupCmp(t, heap[0].t) < 0) {
+        heap[0] = { t, g }; siftDown(0);
+      }
+    };
+    const topItems = () => heap.slice().sort((a, b) => tupCmp(a.t, b.t)).map((x) => tupleToItem(x.t, x.g));
+
+    let scanned = 0, matched = 0;
+    const totalItems = archiveTotal() || m.total || 0;
     renderGridEmptyLoading('검색 중…');
-    showLoadBar(true, `“${q}” 검색 준비 중…`);
-    let lastPaint = 0;
-    outer:
-    for (const g of groups) {
-      for (const part of g.parts) {
+    showLoadBar(true, `“${q}” 수집 아카이브 검색 준비 중…`);
+    let lastPaint = 0, lastTxt = 0;
+    const paintSearchTxt = (force) => {
+      const now = Date.now();
+      if (!force && now - lastTxt < 120) return;
+      lastTxt = now;
+      const el = $('loadTxt');
+      if (el) el.textContent = `“${q}” 검색 중… ${fmtNum(scanned)} / ${fmtNum(totalItems)} · ${fmtNum(matched)}건 일치`;
+    };
+    for (const g of m.groups) {
+      for (const part of groupPartsOf(g)) {
         let d;
         try {
-          d = await Index.getChunk(part.f, (got, total) => {
+          d = await Index.getChunk(part.f, (got, total, phase, attempt) => {
             if (runId !== state.searchRun) return;
-            $('loadTxt').textContent = `“${q}” 검색 중… ${fmtNum(scanned)} / ${fmtNum(totalItems)} · ${fmtNum(results.length)}건`;
+            if (phase === 'retry') { const el = $('loadTxt'); if (el) el.textContent = `“${q}” 검색 중… 연결 재시도 (${attempt || 1}회)`; }
+            else paintSearchTxt(true);
           });
         } catch (e) {
           if (e instanceof AuthError) { onAuthLost(); return; }
           continue;
         }
-        if (runId !== state.searchRun) return;
+        if (runId !== state.searchRun || !state.searchMode) return;
         const items = d.items;
         const gl = g.g.toLowerCase();
         for (let i = 0; i < items.length; i++) {
           const t = items[i];
+          if (isMadeTuple(t)) continue; // archive search never returns direct-made shorts
           scanned++;
           if (t[4].toLowerCase().indexOf(ql) >= 0 || (t[2] && t[2].toLowerCase().indexOf(ql) >= 0) || gl.indexOf(ql) >= 0) {
-            results.push(tupleToItem(t, g.g));
-            if (results.length >= MAX) break outer;
+            matched++;
+            pushTop(t, g.g);
           }
         }
-        if (runId !== state.searchRun) return;
-        $('loadTxt').textContent = `“${q}” 검색 중… ${fmtNum(scanned)} / ${fmtNum(totalItems)} · ${fmtNum(results.length)}건`;
-        if (results.length > 0 && (results.length - state.base.length >= 24 || Date.now() - lastPaint > 800)) {
+        if (runId !== state.searchRun || !state.searchMode) return;
+        paintSearchTxt(true);
+        if (matched > 0 && (heap.length !== state.base.length || Date.now() - lastPaint > 700)) {
           lastPaint = Date.now();
-          state.base = results.slice();
+          state.base = topItems(); state.baseOrder = 'newest';
           recompute();
         }
       }
     }
-    if (runId !== state.searchRun) return;
+    if (runId !== state.searchRun || !state.searchMode) return;
     hideLoadBar();
-    state.base = results;
+    state.base = topItems(); state.baseOrder = 'newest';
     recompute();
-    toast(results.length >= MAX ? `상위 ${MAX}건 표시 — 검색어를 좁혀 보세요` : `검색 결과 ${fmtNum(results.length)}건`);
+    const shown = state.base.length;
+    toast(matched > MAX ? `수집 아카이브 ${fmtNum(matched)}건 일치 — 최신 ${shown}건 표시 (검색어를 좁혀 보세요)` : `수집 아카이브 검색 결과 ${fmtNum(matched)}건`, 3200);
   }
 
   /* ───────────────────────────── selection & downloads ───────────────────────────── */
@@ -2595,7 +3122,16 @@
     const setTxt = (t) => { if (btnEl) btnEl.textContent = t; };
     if (btnEl) { btnEl.disabled = true; btnEl.classList.add('busy'); setTxt('0%'); }
     try {
-      const blob = await driveFetchBlob(it.id, { expectedSize: it.size, onProgress: (g, t) => setTxt(t ? Math.min(100, Math.round(g / t * 100)) + '%' : '…') });
+      // v1.6: throttle progress DOM writes to ~10/s instead of once per stream chunk (big 50MB+ originals)
+      let pLast = -1, pAt = 0;
+      const onP = (g, t) => {
+        const pct = t ? Math.min(100, Math.round(g / t * 100)) : -1;
+        const now = performance.now();
+        if (pct === pLast || (now - pAt < 90 && pct !== 100)) return;
+        pLast = pct; pAt = now;
+        setTxt(pct >= 0 ? pct + '%' : '…');
+      };
+      const blob = await driveFetchBlob(it.id, { expectedSize: it.size, onProgress: onP });
       const fname = filenameFor(it, blob);
       saveBlob(blob, fname);
       setTxt('✓');
@@ -2639,11 +3175,17 @@
       try {
         const blob = await driveFetchBlob(it.id, {
           signal: ctrl.signal, expectedSize: it.size,
-          onProgress: (g, t) => {
-            if (seq !== DL.seq) return;
-            const pct = t ? Math.min(100, Math.round(g / t * 100)) : null;
-            dlUI(`${DL.done}/${DL.total} 저장 중 · 실패 ${DL.fail}`, `(${i + 1}/${DL.total}) ${pct != null ? pct + '% · ' : ''}${it.name || it.id}`);
-          },
+          onProgress: (() => {
+            let pLast = -1, pAt = 0;
+            return (g, t) => {
+              if (seq !== DL.seq) return;
+              const pct = t ? Math.min(100, Math.round(g / t * 100)) : -1;
+              const now = performance.now();
+              if (pct === pLast || (now - pAt < 90 && pct !== 100)) return;
+              pLast = pct; pAt = now;
+              dlUI(`${DL.done}/${DL.total} 저장 중 · 실패 ${DL.fail}`, `(${i + 1}/${DL.total}) ${pct >= 0 ? pct + '% · ' : ''}${it.name || it.id}`);
+            };
+          })(),
         });
         if (seq !== DL.seq) return;
         const fname = filenameFor(it, blob);
@@ -2689,7 +3231,7 @@
       Thumb.get(it.id, it.parent).then((u) => { if (u && state.ctxItem === it) th.src = sizedThumb(u, 240); }).catch(() => {});
     }
     $('ctxName').textContent = it.name || '';
-    $('ctxSub').textContent = `${it.grp || ''} · ${it.mem || ''} · ${it.kind || ''}${it.size ? ' · ' + fmtSize(it.size) : ''}`;
+    $('ctxSub').textContent = `${it.grp || ''} · ${it.mem || ''} · ${it.kind || ''}${isMadeItem(it) ? ' · 🎬 직접제작' : ''}${it.size ? ' · ' + fmtSize(it.size) : ''}`;
     $('ctxFav').innerHTML = isFav(it.id) ? '<span>하트 해제</span><span>♡</span>' : '<span>하트 담기</span><span>♥</span>';
     const pop = $('ctxPopover');
     const vw = window.innerWidth, vh = window.innerHeight;
@@ -2831,15 +3373,22 @@
   }
 
   function infoHtml(it) {
+    const made = isMadeItem(it);
     const rows = [
       ['파일명', it.name],
-      ['위치', `모카/아이돌/${it.grp || '-'}/${it.mem || '-'}/${it.kind || '-'}`],
+      ['구분', made ? '🎬 직접제작 쇼츠' + (it.ver ? ` (${it.ver === 'solo' ? '단독' : it.ver})` : '') : '수집 아카이브'],
+      ['위치', `모카/${made ? '직접제작' : '아이돌'}/${it.grp || '-'}/${it.mem || '-'}/${it.kind || '-'}`],
       ['날짜', it.dt],
       ['크기', fmtSize(it.size)],
       ['분류', `${it.grp || '-'} · ${it.mem || '-'}` + (it.ver ? ` · ${it.ver}` : '') + (it.col ? ` · ${it.col}` : '')],
       ['Drive ID', it.id],
     ];
     return rows.map((r) => '<div><b>' + escapeHtml(r[0]) + '</b> ' + escapeHtml(String(r[1] == null ? '' : r[1])) + '</div>').join('');
+  }
+
+  // v1.6: lock page scroll while the lightbox is open (background grid used to scroll behind it on mobile/desktop)
+  function setLightboxLock(on) {
+    try { document.documentElement.classList.toggle('lb-open', !!on); } catch (_) {}
   }
 
   async function thumbURLFor(it, size) {
@@ -2875,6 +3424,7 @@
     if (!keepSlide) stopSlideshow();
     state.lbIdx = idx;
     $('lightbox').classList.add('open');
+    setLightboxLock(true);
     renderSlide();
     if (!lbHintShown && !keepSlide && ('ontouchstart' in window)) {
       const it = currentItem();
@@ -2899,7 +3449,7 @@
     $('lbCounter').textContent = `${state.lbIdx + 1} / ${state.list.length}`;
     const mt = mediaType(it);
     $('lbTitle').textContent = it.name || '';
-    $('lbSub').textContent = `${it.grp || '-'} · ${it.mem || '-'} · ${it.kind || '-'} · ${it.dt || '-'} · ${fmtSize(it.size)}`;
+    $('lbSub').textContent = `${it.grp || '-'} · ${it.mem || '-'} · ${it.kind || '-'}${isMadeItem(it) ? ' · 🎬 직접제작' : ''} · ${it.dt || '-'} · ${fmtSize(it.size)}`;
     $('lbInfo').innerHTML = infoHtml(it);
     $('lbInfo').classList.remove('open');
     const liked = isFav(it.id);
@@ -2919,15 +3469,27 @@
     prefetchNeighbors(state.lbIdx);
   }
 
+  // v1.6: actually warm the browser cache for the next/prev photo slides. Previously the uncached branch only
+  // resolved the Drive thumbnail URL and never loaded the image, so the spinner still showed on first view.
   function prefetchNeighbors(idx) {
+    const size = state.hd ? 2048 : 1600;
     for (const d of [1, -1, 2]) {
       const j = idx + d;
       if (j < 0 || j >= state.list.length) continue;
       const n = state.list[j];
       if (!n) continue;
-      if (mediaType(n) === 'photo' && Thumb.url(n.id)) {
-        try { const p = new Image(); p.src = sizedThumb(Thumb.url(n.id), state.hd ? 2048 : 1600); } catch (_) {}
+      const warm = (u) => {
+        if (!u) return;
+        if (!$('lightbox').classList.contains('open')) return;
+        if (Math.abs(state.lbIdx - j) > 4) return;
+        try { const p = new Image(); p.src = sizedThumb(u, size); } catch (_) {}
+      };
+      if (mediaType(n) === 'photo') {
+        const cached = Thumb.url(n.id);
+        if (cached) warm(cached);
+        else Thumb.get(n.id, n.parent).then(warm).catch(() => {});
       } else {
+        // anim / video: poster URL only (the original blob is too heavy to prefetch)
         Thumb.get(n.id, n.parent).catch(() => {});
       }
     }
@@ -3090,6 +3652,7 @@
     stopSlideshow();
     slideSeq++;
     cleanupMedia();
+    setLightboxLock(false);
     $('lightbox').classList.remove('open');
     state.lbIdx = -1;
   }
@@ -3113,34 +3676,50 @@
     try {
       if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); if (e && e.usage != null) cacheTxt = fmtSize(e.usage); }
     } catch (_) {}
-    const maxG = Math.max(1, ...(m.groups || []).slice(0, 10).map((x) => x.n));
-    const bars = (m.groups || []).slice(0, 10).map((x) => `
+    const ak = archiveKinds();
+    const archTotal = archiveTotal();
+    const madeN = madeTotal();
+    const archGB = (archiveBytes() / 1e9).toFixed(1);
+    const madeGB = (madeBytes() / 1e9).toFixed(1);
+    const madeV2 = (m.collections || []).find((c) => c.k === 'made_v2');
+    const madeSolo = (m.collections || []).find((c) => c.k === 'made_solo');
+    const archGroups = (m.groups || []).map((g) => ({ g: g.g, n: groupArchiveCount(g) })).sort((a, b) => b.n - a.n);
+    const maxG = Math.max(1, ...archGroups.slice(0, 10).map((x) => x.n));
+    const bars = archGroups.slice(0, 10).map((x) => `
       <div class="bar-row">
         <div class="bar-lbl"><span>${escapeHtml(x.g)}</span><span class="mono-num">${fmtNum(x.n)}</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.round(x.n / maxG * 100)}%"></div></div>
       </div>`).join('');
-    const srcRows = (m.sources || []).map((s) => `<div class="kv"><span>#${escapeHtml(s.s)}</span><b class="mono-num">${fmtNum(s.n)}</b></div>`).join('');
+    const srcRows = archiveSources().map((s) => `<div class="kv"><span>#${escapeHtml(s.s)}</span><b class="mono-num">${fmtNum(s.n)}</b></div>`).join('');
     body.innerHTML = `
+      <div style="font-size:13.5px;font-weight:800;margin:0 0 8px;">수집 아카이브</div>
       <div class="stat-kpis">
-        <div class="kpi"><div class="val mono-num">${fmtNum(m.total)}</div><div class="lbl">전체 파일</div></div>
-        <div class="kpi"><div class="val mono-num">${m.totalGB} GB</div><div class="lbl">총 용량</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(archTotal)}</div><div class="lbl">수집 파일</div></div>
+        <div class="kpi"><div class="val mono-num">${archGB} GB</div><div class="lbl">수집 용량</div></div>
         <div class="kpi"><div class="val mono-num">${fmtNum(Object.keys(getFavs()).length)}</div><div class="lbl">하트 보관</div></div>
       </div>
       <div class="stat-kpis">
-        <div class="kpi"><div class="val mono-num">${fmtNum(m.kinds['사진'])}</div><div class="lbl">사진</div></div>
-        <div class="kpi"><div class="val mono-num">${fmtNum(m.kinds['움짤'])}</div><div class="lbl">움짤</div></div>
-        <div class="kpi"><div class="val mono-num">${fmtNum(m.kinds['영상'])}</div><div class="lbl">영상</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(ak['사진'])}</div><div class="lbl">사진</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(ak['움짤'])}</div><div class="lbl">움짤</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(ak['영상'])}</div><div class="lbl">영상</div></div>
+      </div>
+      <div style="font-size:13.5px;font-weight:800;margin:14px 0 8px;">🎬 직접제작 쇼츠 <span style="font-weight:600;color:var(--text-3);font-size:11px;">수집 아카이브와 분리</span></div>
+      <div class="stat-kpis">
+        <div class="kpi"><div class="val mono-num">${fmtNum(madeN)}</div><div class="lbl">직접제작 합계</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(madeV2 ? madeV2.n : 0)}</div><div class="lbl">v2 리메이크</div></div>
+        <div class="kpi"><div class="val mono-num">${fmtNum(madeSolo ? madeSolo.n : 0)}</div><div class="lbl">단독 제작</div></div>
       </div>
       <div class="set-sec" style="background:var(--surface-2);">
         <div class="kv"><span>인덱스 버전</span><b>${escapeHtml(m.version || '—')}</b></div>
         <div class="kv"><span>생성 시각</span><b>${escapeHtml(m.generatedAt || '—')}</b></div>
         <div class="kv"><span>날짜 범위</span><b>${escapeHtml(m.dtMin || '')} ~ ${escapeHtml(m.dtMax || '')}</b></div>
         <div class="kv"><span>기기 캐시</span><b>${cacheTxt}</b></div>
+        <div class="kv"><span>🎬 직접제작 쇼츠</span><b>${fmtNum(madeN)}건 · ${madeGB} GB</b></div>
         <div class="kv"><span>v1 구형</span><b>${fmtNum(m.v1Count)}건</b></div>
       </div>
-      <div style="font-size:13.5px;font-weight:800;margin:12px 0 8px;">상위 10개 그룹</div>
+      <div style="font-size:13.5px;font-weight:800;margin:12px 0 8px;">상위 10개 그룹 <span style="font-weight:600;color:var(--text-3);font-size:11px;">수집 아카이브 기준 · 직접제작 제외</span></div>
       ${bars}
-      <div style="font-size:13.5px;font-weight:800;margin:14px 0 4px;">출처 분포</div>
+      <div style="font-size:13.5px;font-weight:800;margin:14px 0 4px;">출처 분포 <span style="font-weight:600;color:var(--text-3);font-size:11px;">수집 아카이브 기준</span></div>
       ${srcRows}
     `;
   }
@@ -3159,6 +3738,19 @@
     // v1.4: Home is the root. Back unwinds library sub-filters first, then returns to Home.
     if (state.tab === 'albums' || state.tab === 'collections' || state.tab === 'favs') { goHome({ animate: false }); return true; }
     if (state.tab === 'library') {
+      if (state.scope === 'made') {
+        if (state.ver) { state.ver = ''; renderVerStrip(); recompute(); return true; }
+        if (state.mem) { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); return true; }
+        if (state.grp) { state.grp = ''; renderGroupStrip(); renderMemberStrip(); ensureContext(); return true; }
+        // back from the made root returns to the collected archive root (biggest group)
+        state.scope = 'archive'; state.grp = ''; state.mem = ''; state.col = ''; state.src = ''; state.ver = ''; state.kind = '사진';
+        state.contextKey = ''; state.base = []; state.list = []; state.total = 0; state.rendered = 0; state.baseOrder = '';
+        state.allContextChosen = false;
+        { const dg = defaultLibraryGroup(); if (dg) state.grp = dg.g; }
+        renderScopeRow(); syncKindSeg(); renderGroupStrip(); renderMemberStrip(); renderSourceStrip(); renderVerStrip(); applyDeckScope();
+        ensureContext();
+        return true;
+      }
       if (state.ver) { state.ver = ''; renderVerStrip(); syncV1Toggle(); recompute(); return true; }
       if (state.src) { state.src = ''; renderSourceStrip(); recompute(); return true; }
       if (state.mem) { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); return true; }
@@ -3202,6 +3794,7 @@
     $('searchClear').onclick = () => { sInput.value = ''; syncSearchClear(); if (state.searchMode) exitSearchMode(true); sInput.focus(); };
 
     // Filter deck
+    qsa('#scopeSeg button').forEach((b) => { b.onclick = () => switchScope(b.dataset.scope); });
     qsa('#kindSeg button').forEach((b) => {
       b.onclick = () => { state.kind = b.dataset.kind || ''; syncKindSeg(); recompute(); };
     });
@@ -3318,6 +3911,7 @@
       await IDB.clear('folders').catch(() => {});
       try { await IDB.put('meta', 'chunkMd5s', {}); await IDB.del('meta', 'manifestCache'); await IDB.del('meta', 'indexInfo'); } catch (_) {}
       Index.mem.clear(); Index.chunkMd5s = {}; Index.syncStats = null; Thumb.reset();
+      Index.madeItems = null; // re-downloaded on the next open of 🎬 직접제작 / archive reload (stats stay in memory)
       state.allLoaded = false; state.allItems = null; state.contextKey = '';
       updateSettingsStatus();
       toast('캐시를 비웠어요 — 다음 불러오기는 전체 새로 받아요');
@@ -3431,8 +4025,10 @@
     stage.addEventListener('touchstart', (e) => {
       lastTouchAt = performance.now();
       if (e.target.closest('video') || e.target.closest('.lb-fallback') || e.target.closest('button')) return;
-      if (!lbzActiveImg()) return;
+      if (!lbEl.classList.contains('open')) return;
+      // v1.6: single-finger swipes stay available while the slide is still loading (pinch/double-tap still need an image)
       if (e.touches.length >= 2) {
+        if (!lbzActiveImg()) return;
         multiUsed = true;
         if (state.slideTimer) stopSlideshow();
         gStartPinch(e);
@@ -3473,6 +4069,7 @@
         return;
       }
       // scale <= 1.02: swipe gestures (prev/next · swipe down to close)
+      if (e.cancelable) e.preventDefault(); // keep the browser from panning/scrolling behind the lightbox
       if (dy > 0 && Math.abs(dy) > Math.abs(dx)) {
         const ratio = Math.min(1, dy / 260);
         imgEl.style.transform = `translate3d(${dx * 0.25}px, ${dy}px, 0) scale(${1 - ratio * 0.14})`;
@@ -3493,11 +4090,12 @@
         imgEl.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
         imgEl.style.transform = ''; lbEl.style.background = '';
       }
-      // tap / double-tap → zoom 2.5x at the tap point, or back to 1x
+      // tap / double-tap → zoom 2.5x at the tap point, or back to 1x (needs a loaded image)
       if (!g.moved && dur < 280 && !multiUsed) {
         const now = performance.now();
         if (now - lastTap.t < 340 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 44) {
           lastTap.t = 0;
+          if (!lbzActiveImg()) return;
           if (state.slideTimer) stopSlideshow();
           if (lbzZoomed()) lbzReset(true);
           else lbzZoomAt(LBZ.DBL, t.clientX, t.clientY, true);
@@ -3575,6 +4173,7 @@
   async function reloadIndex(showToast) {
     closeSheet('settingsSheet');
     Index.manifest = null; Index.mem.clear(); Index.files.clear(); Index.expected.clear(); Index.manifestMd5 = ''; Index.manifestReused = false;
+    Index.made = null; Index.madeItems = null;
     if (state.random.active) leaveRandomForNav();
     state.allLoaded = false; state.allItems = null; state.contextKey = '';
     state.searchMode = false; state.q = '';
@@ -3595,6 +4194,7 @@
       hideGate();
       state.initialized = true;
       initUIFromManifest();
+      await Index.loadMadeData();
       if (state.tab === 'library') { state.contextKey = ''; await ensureContext(); }
       else goHome({ animate: false });
       updateSettingsStatus();
@@ -3764,5 +4364,9 @@
   // small debug surface (client-side only)
   window.__MG = { state, Index, Auth, Thumb, CFG, classifySource, mediaType, sizedThumb, tupleToItem, ensureContext, recompute, runSearch, startApp, goHome, renderHome, openGroup, quickAction, switchTab, checkSessionBanner, swCheckUpdate, forceRefresh, SWUpdate, closeTopOverlay,
     // v1.5 additions (also used by the automated browser checks)
-    LBZ, lbzZoomAt, lbzReset, lbStep, startRandomFeed, extendRandomFeed, leaveRandomForNav, validateFavsBackup, mergeFavsInto, favsBackupPayload, batchFavs, reloadIndex, openLightbox, closeLightbox, paintLoad, fmtMB };
+    LBZ, lbzZoomAt, lbzReset, lbStep, startRandomFeed, extendRandomFeed, leaveRandomForNav, validateFavsBackup, mergeFavsInto, favsBackupPayload, batchFavs, reloadIndex, openLightbox, closeLightbox, paintLoad, fmtMB,
+    // v1.6 additions
+    isMadeItem, isMadeTuple, isMadeCol, switchScope, openMade, renderScopeRow, applyDeckScope, centerActiveChip,
+    archiveTotal, madeTotal, archiveKinds, madeKinds, archiveBytes, madeBytes, groupArchiveCount, groupMadeCount, archiveSources,
+    openStats, setLightboxLock, renderCollections, exitSearchMode, loadMadeItems: () => Index.loadMadeItems() };
 })();

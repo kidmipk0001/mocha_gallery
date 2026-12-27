@@ -733,6 +733,58 @@ body.banner-on .lb-top { padding-top: calc(56px + var(--safe-t)); }
 
 /* Home cover fade-in handled by .group-card img.loaded; albums stay as before */
 
+/* ───────── v1.6: 수집 아카이브 ↔ 🎬 직접제작 쇼츠 분리 ───────── */
+.scope-row { padding: 5px 12px 7px 12px; }
+.scope-row .cat-lbl { flex: 0 0 28px; }
+.scope-seg { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.scope-seg button {
+  min-height: 36px; padding: 0 8px; border-radius: 11px;
+  border: 1px solid var(--glass-border); background: var(--surface); color: var(--text);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  font-size: 11.5px; font-weight: 800; white-space: nowrap;
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.18s ease, color 0.18s ease;
+}
+.scope-seg button .sc-nm { overflow: hidden; text-overflow: ellipsis; }
+.scope-seg button .sc-cnt { font-size: 10px; font-weight: 700; opacity: 0.62; }
+.scope-seg button:active { transform: scale(0.96); }
+.scope-seg button.active { background: var(--pill-active-bg); color: var(--pill-active-ink); border-color: transparent; box-shadow: 0 3px 12px rgba(255, 255, 255, 0.14); }
+.scope-seg button.active .sc-cnt { opacity: 0.72; }
+.scope-seg button[data-scope="made"].active { background: linear-gradient(120deg, #bf5af2 0%, #5ac8fa 100%); color: #fff; box-shadow: 0 4px 14px rgba(120, 120, 255, 0.32); }
+.scope-seg button[data-scope="made"].active .sc-cnt { opacity: 0.9; }
+
+.seg.seg-2 { grid-template-columns: repeat(2, 1fr); }
+
+.tile-badge.made-badge { background: linear-gradient(120deg, rgba(191, 90, 242, 0.92), rgba(90, 200, 250, 0.9)); border: 1px solid rgba(255, 255, 255, 0.28); }
+.tile.motion-paused img { animation-play-state: paused !important; }
+
+.hh-stat.made { background: linear-gradient(120deg, rgba(191, 90, 242, 0.28), rgba(90, 200, 250, 0.24)); border-color: rgba(216, 164, 255, 0.34); }
+.quick-card.span2 { grid-column: span 2; }
+.quick-card.accent-purple.span2 .qc-name { font-size: 12.5px; }
+@media (min-width: 640px) { .quick-card.span2 { grid-column: auto; } }
+.home-made { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 720px) { .home-made { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } .home-made .made-card { grid-column: span 2; } }
+.group-card.made-card { border-color: rgba(191, 90, 242, 0.36); }
+.group-card .gc-made-tag {
+  position: absolute; z-index: 2; left: 10px; top: 10px;
+  padding: 3px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.01em;
+  background: rgba(20, 14, 30, 0.62); color: #fff; border: 1px solid rgba(216, 164, 255, 0.42);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.col-sec-hdr { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 15px; font-weight: 800; letter-spacing: -0.02em; padding: 8px 2px 9px; margin-top: 10px; }
+.col-sec-hdr:first-of-type { margin-top: 0; }
+.col-sec-hdr small { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+.album-card.made-col-card { border-color: rgba(191, 90, 242, 0.4); }
+.album-card .made-col-tag {
+  position: absolute; z-index: 2; left: 11px; top: 11px;
+  padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 800;
+  background: linear-gradient(120deg, rgba(191, 90, 242, 0.9), rgba(90, 200, 250, 0.86)); color: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* v1.6: lightbox scroll lock — the grid behind stays put while viewing */
+html.lb-open, html.lb-open body { overflow: hidden !important; overscroll-behavior: none; }
+.lb-stage { overscroll-behavior: contain; }
+
 @media (prefers-reduced-motion: reduce) {
   .hero-bg, .tile, .sheet, .album-card, #lbImg, .home-hero-bg, .home-hero-glow { animation: none !important; }
   .view-enter, .home-stagger .home-hero, .home-stagger .quick-card, .home-stagger .group-card.top-in { animation: none !important; }

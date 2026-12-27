@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.5.0&b=1">
+<link rel="stylesheet" href="app.css?v=1.6.0&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.5.0</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.6.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -81,13 +81,18 @@
     <div class="home-hero-body">
       <div class="hh-kicker">MOCHA GALLERY</div>
       <div class="hh-total mono-num" id="homeTotal">—</div>
-      <div class="hh-unit">개의 사진 · 움짤 · 영상</div>
+      <div class="hh-unit">개의 수집 사진 · 움짤 · 영상</div>
       <div class="hh-stats" id="homeStats"></div>
     </div>
   </div>
   <div class="home-quick" id="homeQuick" aria-label="빠른 탐색"></div>
+  <div class="home-sec-hdr" id="madeSecHdr">
+    <div class="home-sec-title">🎬 직접제작 쇼츠</div>
+    <div class="home-sec-sub mono-num" id="madeSecSub"></div>
+  </div>
+  <div class="home-made" id="homeMade"></div>
   <div class="home-sec-hdr">
-    <div class="home-sec-title">그룹</div>
+    <div class="home-sec-title">수집 그룹</div>
     <div class="home-sec-sub mono-num" id="homeGroupCount"></div>
   </div>
   <div class="home-groups" id="homeGroups"></div>
@@ -113,6 +118,13 @@
   </div>
 
   <div class="filter-deck" id="filterDeck">
+    <div class="cat-row scope-row" id="scopeRow">
+      <span class="cat-lbl">구분</span>
+      <div class="scope-seg" id="scopeSeg" role="tablist" aria-label="수집 아카이브 / 직접제작 쇼츠 구분">
+        <button type="button" data-scope="archive" class="active"><span class="sc-nm">수집 아카이브</span><span class="sc-cnt mono-num">—</span></button>
+        <button type="button" data-scope="made"><span class="sc-nm">🎬 직접제작</span><span class="sc-cnt mono-num">—</span></button>
+      </div>
+    </div>
     <div class="cat-row" id="groupRow">
       <span class="cat-lbl">그룹</span>
       <div class="strip" id="groupStrip"></div>
@@ -165,6 +177,15 @@
 
 <section class="collections-view" id="collectionsView">
   <div class="view-title">컬렉션 <small id="colCount"></small></div>
+  <div class="col-sec-hdr">
+    <div>🎬 직접제작 쇼츠</div>
+    <small class="mono-num" id="madeColSub"></small>
+  </div>
+  <div class="album-grid" id="madeCollectionGrid"></div>
+  <div class="col-sec-hdr">
+    <div>✨ 수집 컬렉션</div>
+    <small class="mono-num" id="pickColSub"></small>
+  </div>
   <div class="album-grid" id="collectionGrid"></div>
 </section>
 
@@ -295,7 +316,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.5.0</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.6.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -331,6 +352,16 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.6 <span class="ver-pill" style="margin-left:4px;">직접제작 분리 · 검색 정밀화 · 라이트박스 안정화</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🎬 직접제작 쇼츠 완전 분리</b>: <code>모카/직접제작</code>의 [v2]·[단독] 쇼츠(11,862개)를 수집 아카이브에서 완전히 떼어 냈어요. 홈 히어로·빠른 탐색·통계가 <b>수집(383,814개)</b>과 <b>🎬 직접제작(11,862개)</b>을 따로 세고, 홈에 전용 섹션, 필터 덱 맨 위에 <b>구분: 수집 아카이브 ↔ 🎬 직접제작</b> 스위치, 컬렉션 화면에 전용 섹션을 뒀어요. 수집 그룹·멤버·전체 보기, 검색, 랜덤 감상, 다운로드 통계에서는 직접제작 쇼츠가 섞이지 않으며, 직접제작 타일에는 <b>🎬 제작</b> 배지와 라이트박스 <b>구분: 직접제작 쇼츠</b> 표시가 붙어요(하트 보관함은 둘 다 보이되 배지로 구분).</li>
+        <li><b>🔎 검색 정밀화</b>: 보관함에서 검색해도 사진 필터에 갇히지 않고 <b>사진·움짤·영상 전체</b>를 찾아요(검색을 닫으면 원래 필터 복원). 상위 400건에서 멈추던 방식을 바꿔 <b>모든 수집 샤드를 끝까지 검사</b>하고 <b>최신 400건</b>을 보여줘요. 검색을 시작하면 불러오던 그룹 로딩을 취소해 늦게 도착한 결과가 검색을 덮어쓰지 않아요. 직접제작 검색은 🎬 범위에서 따로 동작해요.</li>
+        <li><b>🖼️ 라이트박스 안정화 + 실제 이웃 프리로드</b>: 라이트박스를 열면 뒤 그리드가 스크롤되지 않게 잠그고, 스와이프 중 페이지가 따라 움직이지 않게 막았어요. 사진이 아직 로딩 중이어도 좌우 스와이프로 다음·이전으로 넘어갈 수 있어요. 다음·이전 사진의 썸네일 주소만 찾고 끝나던 프리로드를 실제 이미지 미리 받기로 고쳐 넘길 때 덜 기다려요.</li>
+        <li><b>⚡ 탐색·필터 체감 속도</b>: 그룹·멤버·버전 칩을 다시 그릴 때 선택된 칩이 화면 밖이면 자동으로 가운데로 스크롤해요(홈에서 키키를 열어도 활성 칩이 보임). 출처 분류를 미리 계산해 출처 필터가 빨라지고, 이미 최신순인 목록은 다시 정렬하지 않아 수십만 건 필터가 가벼워졌어요. 화면 밖으로 나간 움짤 타일의 반복 모션은 멈춰 스크롤이 부드러워요.</li>
+        <li><b>🛡️ 로딩·저장 안정화</b>: 샤드 다운로드가 일시적인 네트워크 오류·드라이브 5xx로 실패하면 <b>자동으로 최대 2번 재시도</b>(0.5초→2초)하고 진행 텍스트에 보여줘요. 큰 원본 저장 중 진행률 글자 갱신을 초당 10회 정도로 줄여 버벅임을 없앴어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.5 <span class="ver-pill" style="margin-left:4px;">증분 캐시 · 핀치 줌 · 하트 백업 · 랜덤 감상</span></div>
@@ -441,6 +472,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.5.0&b=1" defer></script>
+<script src="app.js?v=1.6.0&b=1" defer></script>
 </body>
 </html>

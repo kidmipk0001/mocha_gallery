@@ -2266,7 +2266,7 @@
 
   function switchTab(tab) {
     if (state.selectMode) exitSelect(true);
-    if (state.random.active && tab !== 'library') leaveRandomForNav();
+    if (state.random.active) leaveRandomForNav();
     if (state.tab === 'favs' && tab !== 'favs') {
       // leaving hearts: restore the library kind filter that was active before
       if (state.favPrevKind != null) state.kind = state.favPrevKind;

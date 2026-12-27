@@ -46,8 +46,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
 }
 .topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.topbar-row > div:first-child { min-width: 0; flex: 1 1 auto; }
 .brand-row { display: flex; align-items: center; gap: 8px; }
-.brand-title { margin: 0; font-size: clamp(19px, 5.2vw, 22px); font-weight: 800; letter-spacing: -0.035em; line-height: 1.08; cursor: pointer; user-select: none; -webkit-user-select: none; transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.15s; }
+.brand-title { margin: 0; font-size: clamp(19px, 5.2vw, 22px); font-weight: 800; letter-spacing: -0.035em; line-height: 1.08; cursor: pointer; user-select: none; -webkit-user-select: none; transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.15s; white-space: nowrap; }
 .brand-title:active { transform: scale(0.97); opacity: 0.86; }
 .ver-pill {
   height: 21px; padding: 0 7px; border-radius: 999px;
@@ -55,7 +56,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   font-size: 10.5px; font-weight: 800; color: var(--text-2);
   display: inline-flex; align-items: center;
 }
-.brand-sub { font-size: 11.5px; color: var(--text-2); font-weight: 500; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+.brand-sub { font-size: 11.5px; color: var(--text-2); font-weight: 500; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .top-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .icon-btn {
   position: relative;
@@ -73,9 +74,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border: 1.5px solid var(--surface);
 }
 .icon-btn .dot.ok { background: #32d74b; }
-@media (max-width: 380px) {
+@media (max-width: 440px) {
   .icon-btn { min-width: 34px; height: 34px; padding: 0 7px; }
   .top-actions { gap: 4px; }
+  .brand-title { font-size: clamp(17px, 4.7vw, 20px); }
+  .brand-row { gap: 6px; }
+}
+@media (max-width: 350px) {
+  .icon-btn { min-width: 31px; padding: 0 5px; }
+  .ver-pill { display: none; }
 }
 .glyph { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .search-wrap { margin-top: 9px; display: none; align-items: center; gap: 6px; }
@@ -190,6 +197,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .pill-btn.on { background: var(--pill-active-bg); color: var(--pill-active-ink); border-color: transparent; }
 .pill-btn.primary { background: rgba(10, 132, 255, 0.92); color: #fff; border-color: transparent; }
 .pill-btn.danger { background: rgba(255, 59, 48, 0.16); color: #ff6961; border-color: rgba(255, 59, 48, 0.35); }
+.pill-btn.heart-on { color: #ff6b8b; border-color: rgba(255, 55, 95, 0.42); background: rgba(255, 55, 95, 0.14); }
 
 .section-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px 8px; }
 .section-title { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
@@ -455,14 +463,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .lb-btn.liked { color: var(--heart); border-color: rgba(255, 55, 95, 0.5); background: rgba(255, 55, 95, 0.18); }
 .lb-btn .glyph { width: 16px; height: 16px; }
 .lb-stage { flex: 1; position: relative; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 0 8px; touch-action: pan-y; }
+.lb-stage.zoomed { touch-action: none; }
 #lbImg {
   max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px;
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.65);
   transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
   cursor: zoom-in; opacity: 0; z-index: 1;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transform-origin: center center;
 }
-#lbImg.shown { opacity: 1; animation: lbIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-#lbImg.zoomed { transform: scale(2.05); cursor: zoom-out; }
+/* v1.5: intro pop uses no fill-mode so the inline zoom transform (translate3d + scale) takes over immediately after it ends */
+#lbImg.shown { opacity: 1; animation: lbIn 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+#lbImg.zoomed { cursor: zoom-out; }
 #lbImg.slideshow { animation: slideKB 4s ease-in-out infinite alternate; }
 @keyframes slideKB { 0% { transform: scale(1.0); } 100% { transform: scale(1.07); } }
 @keyframes lbIn { 0% { transform: scale(0.93); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
@@ -678,6 +690,19 @@ body.banner-on .lb-top { padding-top: calc(56px + var(--safe-t)); }
 .quick-card.accent-purple .qc-ico { background: rgba(191, 90, 242, 0.22); color: #d8a4ff; }
 .quick-card.accent-gold .qc-ico { background: rgba(255, 214, 10, 0.2); color: #ffe066; }
 .quick-card.accent-white .qc-ico { background: rgba(255, 255, 255, 0.16); color: #fff; }
+/* v1.5: dedicated 🎲 랜덤 감상 banner spanning the quick grid */
+.quick-card.random-banner {
+  grid-column: 1 / -1;
+  flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px;
+  min-height: 58px; padding: 10px 13px;
+  background: linear-gradient(115deg, rgba(255, 55, 95, 0.26) 0%, rgba(191, 90, 242, 0.2) 42%, rgba(10, 132, 255, 0.24) 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.quick-card.random-banner .qc-ico { width: 32px; height: 32px; border-radius: 11px; background: rgba(255, 255, 255, 0.16); color: #fff; }
+.quick-card.random-banner .qc-txt { flex: 1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px; }
+.quick-card.random-banner .qc-name { font-size: 13.5px; font-weight: 900; letter-spacing: -0.02em; -webkit-line-clamp: 1; }
+.quick-card.random-banner .qc-cnt { font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.72); opacity: 1; }
+@media (min-width: 640px) { .quick-card.random-banner .qc-name { font-size: 15px; } .quick-card.random-banner .qc-cnt { font-size: 12.5px; } }
 
 .home-sec-hdr { display: flex; align-items: baseline; justify-content: space-between; padding: 18px 4px 9px; }
 .home-sec-title { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }

@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.4.0&b=4">
+<link rel="stylesheet" href="app.css?v=1.5.0&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.4.0</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.5.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -55,7 +55,7 @@
       <button class="icon-btn" id="settingsBtn" aria-label="설정" title="설정 · Google 로그인"><span class="dot" id="authDot"></span><svg class="glyph" aria-hidden="true"><use href="#i-settings"></use></svg></button>
       <button class="icon-btn" id="statsBtn" aria-label="통계"><svg class="glyph" aria-hidden="true"><use href="#i-stats"></use></svg></button>
       <button class="icon-btn" id="searchToggle" aria-label="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg></button>
-      <button class="icon-btn" id="shuffleTop" aria-label="셔플"><svg class="glyph" aria-hidden="true"><use href="#i-shuffle"></use></svg></button>
+      <button class="icon-btn" id="shuffleTop" aria-label="랜덤 감상" title="🎲 랜덤 감상"><svg class="glyph" aria-hidden="true"><use href="#i-shuffle"></use></svg></button>
     </div>
   </div>
   <div class="search-wrap" id="searchWrap">
@@ -172,7 +172,8 @@
   <span class="mono-num" id="selCount">0장 선택</span>
   <button class="pill-btn primary" id="selSave" type="button" title="파일명 앞에 [그룹_멤버]_ 자동 접두사로 저장">저장</button>
   <button class="pill-btn" id="selDir" type="button" style="display:none;" title="폴더 선택 → 그룹/멤버/ 하위 폴더로 자동 분류 저장">폴더</button>
-  <button class="pill-btn" id="selHeart" type="button">하트</button>
+  <button class="pill-btn heart-on" id="selHeart" type="button" title="선택한 항목 모두 하트 담기">♥ 담기</button>
+  <button class="pill-btn" id="selUnheart" type="button" title="선택한 항목 모두 하트 해제">♡ 해제</button>
   <button class="pill-btn" id="selCancel" type="button">취소</button>
 </div>
 
@@ -232,7 +233,7 @@
         <button class="set-btn" id="installBtn" type="button" style="display:none;">앱으로 설치</button>
       </div>
       <div class="kv" style="margin-top:2px;"><span>기억된 계정 (login_hint)</span><b id="loginHintTxt">—</b></div>
-      <p class="set-note">읽기 전용 권한(drive.readonly)만 요청해요. 토큰은 이 기기(localStorage)에 저장돼 앱을 껐다 켜도 최대 1시간(Google 보안 한도) 자동 유지되고, 다른 서버로 보내지 않아요.</p>
+      <p class="set-note">기본은 읽기 전용 권한(drive.readonly)만 요청해요. 설정의 <b>드라이브에 하트 백업</b>을 처음 누를 때만 파일 생성·업데이트용 <code>drive.file</code>을 Google이 추가로 한 번 물어봐요. 토큰은 이 기기(localStorage)에 저장돼 앱을 껐다 켜도 최대 1시간(Google 보안 한도) 자동 유지되고, 다른 서버로 보내지 않아요.</p>
       <p class="set-note">Google 보안 정책상 서버 없는 앱은 토큰을 백그라운드에서 자동 연장(Refresh Token)할 수 없어요. 대신 로그인한 계정을 이 기기에만 기억해 두고, 만료 직전·만료 시 화면 위에 뜨는 <b>다시 연결</b> 한 번으로 계정 선택 없이 바로 이어서 봐요. 다른 계정으로 바꾸려면 <b>계정 변경</b>을 누르세요.</p>
     </div>
 
@@ -268,17 +269,33 @@
         <div class="kv"><span>폴더</span><b id="idxFolder">—</b></div>
         <div class="kv"><span>버전</span><b id="idxVersion">—</b></div>
         <div class="kv"><span>캐시</span><b id="idxCache">—</b></div>
+        <div class="kv"><span>증분 동기화 (MD5)</span><b id="idxSync">—</b></div>
       </div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="reloadIndexBtn" type="button">인덱스 새로고침</button>
         <button class="set-btn" id="clearCacheBtn" type="button">캐시 비우기</button>
       </div>
-      <p class="set-note">앱 셸(이 웹앱)에는 개인 자료가 들어 있지 않아요. 목록·썸네일 주소·원본은 오직 내 Google 계정 권한으로 드라이브에서 직접 읽고, 받은 인덱스는 이 기기(IndexedDB)에만 저장돼요.</p>
+      <p class="set-note">새 인덱스가 올라와도 드라이브 파일의 <b>md5Checksum</b>이 같은 샤드는 다시 받지 않고 그대로 재사용하고, 바뀐·새 샤드만 내려받아요. 앱 셸(이 웹앱)에는 개인 자료가 들어 있지 않아요. 목록·썸네일 주소·원본은 오직 내 Google 계정 권한으로 드라이브에서 직접 읽고, 받은 인덱스는 이 기기(IndexedDB)에만 저장돼요.</p>
+    </div>
+
+    <div class="set-sec">
+      <div class="set-h">💛 하트 백업 · 복원</div>
+      <div class="kv"><span>보관함</span><b id="favsBackupStatus">—</b></div>
+      <div class="set-row" style="margin-top:8px;">
+        <button class="set-btn blue" id="favsExportBtn" type="button">하트 백업 (JSON 저장)</button>
+        <button class="set-btn" id="favsImportBtn" type="button">하트 복원 (JSON 불러오기)</button>
+        <input id="favsFileInput" type="file" accept="application/json,.json" hidden>
+      </div>
+      <div class="set-row" style="margin-top:8px;">
+        <button class="set-btn" id="favsDriveBackup" type="button">드라이브에 하트 백업</button>
+        <button class="set-btn" id="favsDriveRestore" type="button">드라이브에서 하트 복원</button>
+      </div>
+      <p class="set-note">하트는 이 기기의 <code>localStorage</code>에만 있어서 브라우저 데이터를 지우거나 기기를 바꿔면 사라져요. JSON 파일로 저장해 두면 같은 기기·새 기기에서 <b>중복 안전 병합</b>으로 되살릴 수 있어요. 드라이브 백업은 내 드라이브의 인덱스 폴더에 <code>favs_backup.json</code> 하나를 새로 만들거나 덮어쓰기만 하고 <b>아무것도 삭제하지 않아요</b>(처음 드라이브에 저장할 때만 읽기 전용에 더해 파일 생성용 <code>drive.file</code> 권한을 Google이 한 번 더 물어봐요).</p>
     </div>
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.4.0</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.5.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -314,6 +331,16 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.5 <span class="ver-pill" style="margin-left:4px;">증분 캐시 · 핀치 줌 · 하트 백업 · 랜덤 감상</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>⚡ 인덱스 증분(MD5) 동기화</b>: 드라이브 파일의 <code>md5Checksum</code>으로 샤드를 비교해서, 안 바뀐 샤드(예: 전날 그대로인 그룹 JSON)는 IndexedDB에서 그대로 재사용하고 바뀐·새 샤드만 내려받아요. 사라진 구형 샤드는 정리하고, 결과(재사용 N개 · 갱신 M개 · 절약 MB)를 시작 토스트와 설정에 보여줘요. manifest.json도 md5가 같으면 다시 받지 않아요.</li>
+        <li><b>🤏 진짜 핀치 줌 · 패닝 · 더블탭</b>: 라이트박스 사진에서 두 손가락 <b>1x~4x 핀치</b>, 확대 상태에서 <b>한 손가락 드래그 이동</b>(경계 클램프), <b>두 번 탭(더블클릭) 2.5배 ↔ 1배</b>. 크기가 1배 근처일 때만 좌우 스와이프(이전·다음)와 아래로 스와이프 닫기가 동작해 서로 충돌하지 않아요. 데스크톱은 <code>+</code>/<code>-</code>/<code>0</code> 키로도 확대·복귀.</li>
+        <li><b>💛 하트 백업 · 복원</b>: 설정에 <b>하트 백업 (JSON 저장)</b>·<b>하트 복원 (JSON 불러오기)</b> 추가(중복 안전 병합 + 추가/중복 건수 안내). 드라이브에 연결돼 있으면 <b>드라이브에 하트 백업</b>(<code>favs_backup.json</code> 생성/업데이트, 삭제 없음)·<b>드라이브에서 하트 복원</b>도 돼요.</li>
+        <li><b>🎲 랜덤 감상 · 일괄 하트</b>: 홈의 <b>🎲 랜덤 감상</b> 배너·상단 셔플 버튼으로 무작위 감상 모드. 보고 있던 목록 또는 389,565건 중 무작위 그룹에서 120장을 뽑아 보여주고 끝까지 넘기면 60장씩 더 뽑혀요. 다중 선택 바에는 <b>♥ 담기</b>·<b>♡ 해제</b> 일괄 버튼이 추가됐어요.</li>
+        <li><b>🛡️ 대용량 샤드 진행률 · 연타 안정화</b>: 16.6MB짜리 <code>g_ive.json</code> 같은 큰 샤드도 <b>% · 현재/전체 MB · 해석 중</b> 단계가 부드럽게 표시돼요. 라이트박스 이전/다음 연타 시 요청 중단(AbortController)과 Blob URL 정리를 전수 점검해 경합·누수를 막았어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.4 <span class="ver-pill" style="margin-left:4px;">홈 · 다시 연결 · 자동 업데이트 · 모션</span></div>
@@ -414,6 +441,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.4.0&b=4" defer></script>
+<script src="app.js?v=1.5.0&b=1" defer></script>
 </body>
 </html>

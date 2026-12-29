@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.6.1&b=1">
+<link rel="stylesheet" href="app.css?v=1.7.0&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.6.1</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -70,6 +70,13 @@
   <span class="rb-dot" aria-hidden="true"></span>
   <span class="rb-txt" id="reconnectTxt">세션이 만료됐어요</span>
   <button class="rb-btn" id="reconnectBtn" type="button">다시 연결</button>
+</div>
+
+<!-- v1.7: offline banner — cached index still browses, media needs the network -->
+<div class="offline-banner" id="offlineBanner" role="status" aria-live="polite">
+  <span class="ob-dot" aria-hidden="true"></span>
+  <span class="ob-txt">오프라인 상태예요 — 캐시된 목록은 보이지만 사진·원본은 인터넷에 연결되면 불러와요</span>
+  <button class="ob-btn" id="offlineRetry" type="button">다시 확인</button>
 </div>
 
 <!-- Home (v1.4): the default landing screen -->
@@ -110,7 +117,7 @@
           <div class="hero-sub mono-num" id="heroSub"></div>
         </div>
         <div class="hero-actions">
-          <button class="hero-btn" id="heroBest" type="button">고화질순</button>
+          <button class="hero-btn" id="heroBest" type="button" title="원본 용량 큰 순으로 정렬">용량순</button>
           <button class="hero-btn primary" id="heroSlide" type="button">슬라이드</button>
         </div>
       </div>
@@ -142,6 +149,10 @@
       <div class="strip" id="verStrip"></div>
       <button class="chip toggle-chip active" id="v1Toggle" type="button" title="v1 구형 자료 숨기기">v1 숨김</button>
     </div>
+    <div class="cat-row preset-row" id="presetRow">
+      <span class="cat-lbl">빠른</span>
+      <div class="strip" id="presetStrip"></div>
+    </div>
     <div class="subbar">
       <div class="seg" id="kindSeg">
         <button data-kind="사진" type="button" class="active">사진</button>
@@ -151,12 +162,15 @@
       </div>
       <div class="right-tools">
         <button class="pill-btn" id="selectBtn" type="button">선택</button>
-        <button class="pill-btn" id="aspectBtn" type="button">3:4</button>
-        <button class="pill-btn" id="sortBtn" type="button">최신순</button>
-        <button class="pill-btn mono-num" id="densityBtn" type="button">3열</button>
+        <button class="pill-btn" id="aspectBtn" type="button" title="현재 비율 — 눌러서 비율 메뉴 열기">3:4 ▾</button>
+        <button class="pill-btn" id="sortBtn" type="button" title="현재 정렬 — 눌러서 정렬 메뉴 열기">정렬 · 최신순 ▾</button>
+        <button class="pill-btn mono-num" id="densityBtn" type="button" title="현재 열 수 — 눌러서 열 수 메뉴 열기">3열 ▾</button>
       </div>
     </div>
   </div>
+
+  <div class="active-filters hidden" id="activeFilters" aria-label="활성 필터"></div>
+  <div class="month-jump hidden" id="monthJump" aria-label="연·월 빠른 점프"></div>
 
   <div class="loadbar hidden" id="loadBar">
     <div class="bar"><i id="loadFill"></i></div>
@@ -189,13 +203,20 @@
   <div class="album-grid" id="collectionGrid"></div>
 </section>
 
+<!-- v1.7: two-row selection panel — count + total size on top, batch actions below -->
 <div class="sel-bar" id="selBar">
-  <span class="mono-num" id="selCount">0장 선택</span>
-  <button class="pill-btn primary" id="selSave" type="button" title="파일명 앞에 [그룹_멤버]_ 자동 접두사로 저장">저장</button>
-  <button class="pill-btn" id="selDir" type="button" style="display:none;" title="폴더 선택 → 그룹/멤버/ 하위 폴더로 자동 분류 저장">폴더</button>
-  <button class="pill-btn heart-on" id="selHeart" type="button" title="선택한 항목 모두 하트 담기">♥ 담기</button>
-  <button class="pill-btn" id="selUnheart" type="button" title="선택한 항목 모두 하트 해제">♡ 해제</button>
-  <button class="pill-btn" id="selCancel" type="button">취소</button>
+  <div class="sel-top">
+    <span class="sel-info mono-num"><span id="selCount">0장 선택</span><span class="sel-size" id="selSize"></span></span>
+    <button class="pill-btn sel-mini" id="selAll" type="button" title="지금 화면에 불러온 항목 모두 선택">전체</button>
+    <button class="pill-btn sel-mini" id="selNone" type="button" title="선택 비우기">비우기</button>
+    <button class="pill-btn sel-mini" id="selCancel" type="button">취소</button>
+  </div>
+  <div class="sel-actions">
+    <button class="pill-btn heart-on" id="selHeart" type="button" title="선택한 항목 모두 하트 담기">♥ 담기</button>
+    <button class="pill-btn" id="selUnheart" type="button" title="선택한 항목 모두 하트 해제">♡ 해제</button>
+    <button class="pill-btn primary" id="selSave" type="button" title="파일명 앞에 [그룹_멤버]_ 자동 접두사로 저장">↓ 저장</button>
+    <button class="pill-btn" id="selDir" type="button" style="display:none;" title="폴더 선택 → 그룹/멤버/ 하위 폴더로 자동 분류 저장">📁 폴더</button>
+  </div>
 </div>
 
 <div class="dl-panel" id="dlPanel">
@@ -316,7 +337,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.6.1</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -338,11 +359,35 @@
     <div class="sheet-hdr">
       <div class="sheet-title">아카이브 통계</div>
       <div style="display:flex;gap:6px;align-items:center;">
+        <button class="pill-btn" id="statsToInsights" type="button" style="width:auto;padding:0 11px;">인사이트</button>
         <button class="pill-btn" id="statsToChangelog" type="button" style="width:auto;padding:0 11px;">업데이트 내역</button>
         <button class="icon-btn" data-close="statsSheet" type="button">닫기</button>
       </div>
     </div>
     <div id="statsBody" style="color:var(--text-2);font-size:13.5px;">불러오는 중…</div>
+  </div>
+</div>
+
+<!-- v1.7: group/member insights sheet -->
+<div class="sheet-backdrop" id="insightsSheet" style="z-index:180">
+  <div class="sheet">
+    <div class="sheet-hdr">
+      <div class="sheet-title">📊 그룹·멤버 인사이트</div>
+      <button class="icon-btn" data-close="insightsSheet" type="button">닫기</button>
+    </div>
+    <div class="ins-sort" id="insSort" role="tablist" aria-label="인사이트 정렬"></div>
+    <div id="insBody" style="color:var(--text-2);font-size:13px;">불러오는 중…</div>
+  </div>
+</div>
+
+<!-- v1.7: sort menu sheet (opened from the top sort button '정렬 · 최신순 ▾') -->
+<div class="sheet-backdrop" id="sortSheet" style="z-index:185">
+  <div class="sheet sort-sheet">
+    <div class="sheet-hdr">
+      <div class="sheet-title" id="menuSheetTitle">정렬</div>
+      <button class="icon-btn" data-close="sortSheet" type="button">닫기</button>
+    </div>
+    <div class="sort-opts" id="sortSheetOpts" role="menu"></div>
   </div>
 </div>
 
@@ -352,6 +397,19 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.7.0 <span class="ver-pill" style="margin-left:4px;">선택·필터·인사이트·모바일 안정화</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>✅ 다중 선택 고도화</b>: 선택 패널을 두 줄로 새로 짜 <b>선택 수 · 원본 총용량</b>을 실시간 표시하고, <b>전체(불러온 만큼) · 비우기</b>를 추가했어요. 선택 모드를 켜고 꺼도 화면에 불러와 둔 타일과 스크롤 위치가 초기 60장으로 되돌아가지 않고 그대로 유지돼요. 선택한 항목이 필터로 숨겨지면 선택에서 자동으로 정리돼요.</li>
+        <li><b>⚡ 스마트 필터 프리셋 · 활성 필터 칩 바</b>: 필터 덱에 <b>빠른 필터</b> 줄(<code>💛 내 하트만 · 🕒 24시간 · 📅 7일 · 🗓️ 30일 · 🖼️ 4K·고용량</code>)을 추가해 기존 그룹·멤버·출처·버전 필터와 자유롭게 조합할 수 있어요. 지금 걸린 필터는 모두 <b>활성 필터 칩</b>으로 한눈에 보이고 칩의 ×로 하나씩, <b>↺ 필터 초기화</b>로 한 번에 해제돼요.</li>
+        <li><b>📊 그룹·멤버 인사이트</b>: 통계 시트의 <b>인사이트</b> 버튼에서 그룹별 사진·움짤·영상·직접제작 비율, 원본 총용량, 최근 수집일을 비교하고 그룹을 펼쳐 멤버별 통계를 볼 수 있어요(용량·최근일은 한 번만 정밀 계산해 기기에 캐시 · 파일 수·비율은 즉시 표시). 멤버를 누르면 그 멤버의 보관함으로 바로 이동해요.</li>
+        <li><b>🖼️ 라이트박스 손맛 · 접근성</b>: 스와이프에 <b>속도(플릭) 감지</b>와 방향 잠금을 넣어 짧고 빠른 스와이프도 넘어가고, <b>트랙패드 가로 스와이프(휠)</b>·<code>Home/End/PageUp/PageDown</code> 키로도 이동할 수 있어요. 타일이 <code>Enter/Space</code>로 열리고, 하트 보관함에서 라이트박스를 보다 하트를 해제하면 현재 사진이 목록과 어긋나던 버그를 고쳤어요.</li>
+        <li><b>📅 미디어 날짜 기준 정렬</b>: 인덱스의 <code>dt</code>는 업로드·수집일이라 파일명 속 실제 미디어 날짜(<code>261225</code> · <code>2026-12-25</code> · <code>22.08.28</code> 등)로 정렬하도록 바꿨어요. 상단 정렬 버튼은 <b>현재 적용 중인 정렬</b>을 <code>정렬 · 최신순 ▾</code>처럼 차분하게 보여주고, 누르면 <b>미디어 날짜 최신순 · 미디어 날짜 오래된순 · 용량 큰 순 · 랜덤</b> 4가지가 체크표시(✓)와 설명과 함께 한눈에 보이는 메뉴가 열려요. 고르면 바로 적용되고 닫혀요(순환 버튼 제거). 파일명에 날짜가 없는 항목은 두 날짜 정렬 모두 맨 뒤로 보내요.</li>
+        <li><b>🗓️ 연·월 점프 바 · 📅 같은 날 모아보기</b>: 미디어 날짜 정렬일 때 목록의 <code>26.12 · 26.11 …</code> 월별 칩과 개수를 자동 집계해 보여주고, 칩을 누르면 그 달 첫 타일로 바로 점프해요. 라이트박스 아래 <b>📅 같은 날</b> 버튼을 누르면 지금 보는 미디어의 날짜와 같은 날 미디어만 현재 그룹 안에서 모아 보여줘요(날짜가 없는 항목은 버튼 숨김).</li>
+        <li><b>🏷️ 선명한 배지</b>: 타일에 출처(<code>#디시</code> 등)·파일 용량 배지를, 직접제작은 <b>🎬 v2 / 🎬 단독</b> 배지를 붙이고, 라이트박스에는 출처·미디어 날짜·용량·종류·제작 버전 배지 줄을 정리했어요.</li>
+        <li><b>📱 모바일 PWA 안정화</b>: 탭을 오갈 때 보던 위치를 기억해 <b>스크롤 위치를 복원</b>하고, <b>오프라인 배너</b>와 <b>빈 결과 안내 + 필터 초기화/검색어 지우기 버튼</b>을 추가했어요. 하트 보관함에서 검색하면 이제 하트 안에서 찾고, 하트 판정을 매 타일마다 localStorage 재파싱하던 비효율(성능 버그)도 캐시로 고쳤어요. 서비스워커 캐시를 <code>mg-pwa-v1.7.0</code>으로 갱신했어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.6.1 <span class="ver-pill" style="margin-left:4px;">출처 태그 정밀화 · 40만 건 돌파</span></div>
@@ -453,9 +511,11 @@
   </div>
   <div class="lb-info" id="lbInfo"></div>
   <div class="lb-bottom">
+    <div class="lb-badges" id="lbBadges"></div>
     <div class="lb-title" id="lbTitle"></div>
     <div class="lb-sub" id="lbSub"></div>
     <div class="lb-actions">
+      <button class="lb-cta ghost lb-same" id="lbSameDay" type="button" title="이 미디어의 날짜와 같은 날짜 미디어만 모아보기">📅 같은 날</button>
       <a class="lb-cta ghost" id="lbOpenDrive" href="#" target="_blank" rel="noopener">드라이브 열기</a>
       <button class="lb-cta" id="lbDlBlob" type="button">원본 저장</button>
     </div>
@@ -480,6 +540,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.6.1&b=1" defer></script>
+<script src="app.js?v=1.7.0&b=1" defer></script>
 </body>
 </html>

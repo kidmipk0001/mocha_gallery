@@ -815,8 +815,10 @@
       }
       if (/^x\d{17,19}$/.test(t)) return 'X';
     }
-    const last = toks[n - 1] || '';
-    if (last.indexOf('직캠') >= 0 || last.indexOf('쇼츠') >= 0 || last.indexOf('페이스캠') >= 0) return '유튜브';
+    for (let i = 1; i < n; i++) {
+      const t = toks[i];
+      if (t.indexOf('직캠') >= 0 || t.indexOf('쇼츠') >= 0 || t.indexOf('페이스캠') >= 0) return '유튜브';
+    }
     return '기타';
   }
 

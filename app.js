@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.6.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.6.1
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -45,7 +45,7 @@
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.6.1';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -774,23 +774,49 @@
     if (e === 'jpg' || e === 'jpeg' || e === 'png') return 'photo';
     return 'video';
   }
+  // v1.6.1: refined source classifier — MUST stay identical to classify_source() in work/pwa_export_gallery.py
+  const SRC_MAGAZINES = new Set(['코스모폴리탄', '코스모', '보그', '바자', '하퍼스바자', '마리끌레르', '엘르', 'W코리아', '얼루어', '알루어', '에스콰이어', '데이즈드', '싱글즈', 'GQ', '아레나', '멜론매거진', '위키미디어', '인기가요', '음악중심', '엠카운트다운', '매체', '보도사진', 'topstarnews', '이데일리']);
+  const SRC_BLOGS = new Set(['aespa-storage', 'rkmsss', 'iwillit', 'chueok7', 'kissme2145', 'loboly16', 'anyujingif', 'encemoment', 'nevertheless11', 'xxpop', 'entermoa', 'whatsupcontents', 'igirls', 'kidol', 'rnxnews', 'mozimozing', 'youchan223']);
   function classifySource(name) {
-    const parts = String(name || '').split('_');
-    const tok = parts.length > 2 ? parts[2] : '';
-    const low = String(name || '').toLowerCase();
-    if (tok === '디시' || tok.slice(-1) === '갤') return '디시';
-    if (tok === '인스타') return '인스타';
-    if (tok === 'kpopping') return 'kpopping';
-    if (tok === '틱톡') return '틱톡';
-    if (tok.indexOf('홈마') >= 0) return '홈마';
-    if (tok.indexOf('X') >= 0 || tok.toLowerCase().indexOf('twt') >= 0) return 'X';
-    if (tok.indexOf('유튜브') >= 0 || tok.indexOf('쇼츠') >= 0 || low.indexOf('youtube') >= 0) return '유튜브';
-    if (tok.indexOf('티스토리') >= 0 || low.indexOf('tistory') >= 0) return '티스토리';
-    if (tok.indexOf('디시') >= 0) return '디시';
-    if (tok.indexOf('인스타') >= 0) return '인스타';
-    if (tok.indexOf('유튜브') >= 0 || tok.indexOf('쇼츠') >= 0) return '유튜브';
-    if (low.indexOf('kpopping') >= 0) return 'kpopping';
-    if (tok.indexOf('틱톡') >= 0 || low.indexOf('tiktok') >= 0) return '틱톡';
+    const nm = String(name || '');
+    const stem = nm.indexOf('.') >= 0 ? nm.slice(0, nm.lastIndexOf('.')) : nm;
+    const toks = stem.split('_');
+    const n = toks.length;
+    // direct-made v2 naming: "{member}_{YYMMDD}_{title}..." -> no external source
+    if (n >= 3 && /^\d{6}$/.test(toks[1] || '')) return '기타';
+    const slots = [];
+    if (n > 1) slots.push(toks[1]);
+    if (n > 2) slots.push(toks[2]);
+    if (n > 3 && toks[2] && !/^\d+$/.test(toks[2])) slots.push(toks[3]);
+    const anySlot = (fn) => { for (const t of slots) { if (fn(t)) return true; } return false; };
+    if (anySlot((t) => t === '디시' || (t.length >= 2 && t.slice(-1) === '갤') || t.indexOf('디시') >= 0) || anySlot((t) => t.toLowerCase().indexOf('dcinside') >= 0)) return '디시';
+    if (anySlot((t) => t.indexOf('케이걸즈') >= 0 || t.indexOf('케이걸') >= 0 || t.toLowerCase().indexOf('kgirls') >= 0)) return '케이걸즈';
+    if (anySlot((t) => t.indexOf('인스타') >= 0 || t.toLowerCase().indexOf('instagram') >= 0)) return '인스타';
+    if (anySlot((t) => t.indexOf('홈마') >= 0 || SRC_BLOGS.has(t))) return '홈마';
+    if (anySlot((t) => t === '공식X' || t === 'X' || t === 'X직캠' || t === 'X팬' || t === 'X공식' || t.toLowerCase().indexOf('twt') >= 0 || t.toLowerCase().indexOf('twitter') >= 0)) return 'X';
+    if (anySlot((t) => t.indexOf('핀터') >= 0 || t.toLowerCase().indexOf('pinterest') >= 0)) return '핀터';
+    if (anySlot((t) => t.indexOf('유튜브') >= 0 || t.indexOf('쇼츠') >= 0 || t.toLowerCase().indexOf('youtube') >= 0)) return '유튜브';
+    if (anySlot((t) => t.toLowerCase().indexOf('kpopping') >= 0)) return 'kpopping';
+    if (anySlot((t) => t.indexOf('틱톡') >= 0 || t.toLowerCase().indexOf('tiktok') >= 0)) return '틱톡';
+    if (anySlot((t) => SRC_MAGAZINES.has(t))) return '매거진';
+    // structural: {group}_{member}_{YYYYMMDD}_{11-char shortcode}_{seq} -> Instagram post
+    if (n >= 5 && /^20\d{6}$/.test(toks[2])) {
+      const mid = toks.slice(3, -1).join('_');
+      if (/^[A-Za-z0-9_-]{11}$/.test(mid) && !/^\d+$/.test(mid) && /^\d+$/.test(toks[n - 1])) return '인스타';
+    }
+    // structural: 19-digit social ids — 1/2.. X(twitter), 3/4.. Instagram, 7.. TikTok; x+19-digit -> X
+    for (let i = 1; i < n; i++) {
+      const t = toks[i];
+      if (/^\d{19}$/.test(t)) {
+        const c = t[0];
+        if (c === '1' || c === '2') return 'X';
+        if (c === '3' || c === '4') return '인스타';
+        if (c === '7') return '틱톡';
+      }
+      if (/^x\d{17,19}$/.test(t)) return 'X';
+    }
+    const last = toks[n - 1] || '';
+    if (last.indexOf('직캠') >= 0 || last.indexOf('쇼츠') >= 0 || last.indexOf('페이스캠') >= 0) return '유튜브';
     return '기타';
   }
 

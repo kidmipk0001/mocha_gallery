@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.7.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.7.1
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -21,6 +21,9 @@
  *   scroll position restore across tabs, offline banner, actionable empty states, heart search inside the hearts tab,
  *   cached heart lookup (no per-tile localStorage JSON.parse), lightbox sync after unhearting in the hearts tab,
  *   member strip zero-count fix, random feed hero label fix, pagehide cleanup.
+ * - v1.7.1: new source tag 네이버블로그 (agency official Naver Blog originals — files carrying the `네이버블로그`
+ *   token move out of 기타, 4,355 items). classifySource() MUST stay identical to classify_source() in
+ *   work/pwa_export_gallery.py.
  */
 (function () {
   'use strict';
@@ -131,7 +134,7 @@
     return fmtSize(b);
   }
 
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.7.1';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -892,6 +895,7 @@
     if (anySlot((t) => t.indexOf('케이걸즈') >= 0 || t.indexOf('케이걸') >= 0 || t.toLowerCase().indexOf('kgirls') >= 0)) return '케이걸즈';
     if (anySlot((t) => t.indexOf('인스타') >= 0 || t.toLowerCase().indexOf('instagram') >= 0)) return '인스타';
     if (anySlot((t) => t.indexOf('홈마') >= 0 || SRC_BLOGS.has(t))) return '홈마';
+    if (anySlot((t) => t.indexOf('네이버블로그') >= 0 || t.toLowerCase().indexOf('naverblog') >= 0)) return '네이버블로그';
     if (anySlot((t) => t === '공식X' || t === 'X' || t === 'X직캠' || t === 'X팬' || t === 'X공식' || t.toLowerCase().indexOf('twt') >= 0 || t.toLowerCase().indexOf('twitter') >= 0)) return 'X';
     if (anySlot((t) => t.indexOf('핀터') >= 0 || t.toLowerCase().indexOf('pinterest') >= 0)) return '핀터';
     if (anySlot((t) => t.indexOf('유튜브') >= 0 || t.indexOf('쇼츠') >= 0 || t.toLowerCase().indexOf('youtube') >= 0)) return '유튜브';

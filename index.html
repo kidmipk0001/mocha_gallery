@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.7.0&b=1">
+<link rel="stylesheet" href="app.css?v=1.7.1&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.0</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.1</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -337,7 +337,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.0</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.1</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -397,6 +397,14 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.7.1 <span class="ver-pill" style="margin-left:4px;">네이버 블로그 출처 · 인덱스 42.8만 건</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🏷️ 새 출처 <code>네이버블로그</code></b>: 기획사 공식 네이버 블로그(<code>starship_ent</code>·<code>jypentertainment</code>·<code>smplaylist</code>·<code>officialygfamily</code> 등)에서 받은 원본 <b>4,355건</b>이 이제 <code>기타</code>가 아닌 <b>네이버블로그</b> 출처로 분류돼요. 파일명의 <code>네이버블로그</code> 토큰을 읽어요(출처 12종).</li>
+        <li><b>📈 인덱스 42.8만 건</b>: 드라이브 인덱스를 <b>428,521건 · 1,972.6GB</b>로 동기화했어요 — 수집 아카이브 413,144건 + 🎬 직접제작 쇼츠 15,377건, 새 그룹 <b>아이칠린</b>을 포함해 41개 그룹 · 컬렉션 92개.</li>
+        <li><b>✨ 새 컬렉션 9종</b>: ✨ 데일리 12-30 오전 · 💙 공식 네이버 블로그 1·2탄 · 🔥 X 신규 S급 홈마 1·2탄 · 📌 핀터 대형·장식명 보드 1·2탄 · 💎 디시 S티어 6갤·상위 4갤 1~3차 · 🩷 케이걸즈 보충.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.7.0 <span class="ver-pill" style="margin-left:4px;">선택·필터·인사이트·모바일 안정화</span></div>
@@ -540,6 +548,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.7.0&b=1" defer></script>
+<script src="app.js?v=1.7.1&b=1" defer></script>
 </body>
 </html>

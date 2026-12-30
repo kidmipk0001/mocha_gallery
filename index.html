@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.7.1&b=1">
+<link rel="stylesheet" href="app.css?v=1.7.2&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.1</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.2</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -337,7 +337,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.1</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.2</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -397,6 +397,14 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.7.2 <span class="ver-pill" style="margin-left:4px;">kastden 출처 · 인덱스 43.6만 건</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🏷️ 새 출처 <code>kastden</code></b>: <code>selca.kastden.org</code>에서 모은 공식 플랫폼(<b>b.stage · Berriz · Weverse</b>) 원본 <b>1,980건</b>이 이제 <code>기타</code>가 아닌 <b>kastden</b> 출처로 분류돼요. 파일명의 <code>kastden</code> 토큰을 읽어요(출처 13종).</li>
+        <li><b>📈 인덱스 43.6만 건</b>: 드라이브 인덱스를 <b>436,032건 · 1,996.5GB</b>로 동기화했어요 — 수집 아카이브 419,895건 + 🎬 직접제작 쇼츠 16,137건, 41개 그룹 · 컬렉션 98개.</li>
+        <li><b>✨ 새 컬렉션 6종</b>: 💎 kastden 공식 원본 1탄 · 📌 핀터 대형·장식명 보드 3·4·5탄 피날레 · 💎 디시 보물창고 2탄 알짜 5갤 시범 · ✨ 데일리 12-30 오후. (+ 🩷 케이걸즈 보충 2건 · 🎬 직접제작 쇼츠 v2 배치 8 잔여 + 배치 9 760컷)</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.7.1 <span class="ver-pill" style="margin-left:4px;">네이버 블로그 출처 · 인덱스 42.8만 건</span></div>
@@ -548,6 +556,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.7.1&b=1" defer></script>
+<script src="app.js?v=1.7.2&b=1" defer></script>
 </body>
 </html>

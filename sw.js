@@ -1,8 +1,8 @@
 /* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here)
- * v1.7.1: network-first shell + automatic update flow (SKIP_WAITING message listener, clients.claim).
+ * v1.7.2: network-first shell + automatic update flow (SKIP_WAITING message listener, clients.claim).
  * The page registers with { updateViaCache: 'none' } and reloads once on controllerchange. */
-const VERSION = 'mg-pwa-v1.7.1';
-const SHELL = ['./', './index.html', './app.css?v=1.7.1&b=1', './app.js?v=1.7.1&b=1', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const VERSION = 'mg-pwa-v1.7.2';
+const SHELL = ['./', './index.html', './app.css?v=1.7.2&b=1', './app.js?v=1.7.2&b=1', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};

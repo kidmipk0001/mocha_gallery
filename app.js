@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.7.2
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.8.0
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -27,6 +27,11 @@
  * - v1.7.2: new source tag kastden (selca.kastden.org official platform originals — b.stage / Berriz / Weverse;
  *   files carrying the `kastden` token move out of 기타, 1,980 items). classifySource() MUST stay identical to
  *   classify_source() in work/pwa_export_gallery.py.
+ * - v1.8.0: 단체(group) multi-member face tags — t_group_tags.json (manifest.tags, 28,700 files · 55,310 tags ·
+ *   9 groups, pilot:false) loaded lazily in the background after first paint, cached in IndexedDB (meta.groupTagsCache)
+ *   + memory; any failure leaves the gallery untouched. UI: ① member view '단체 사진 포함' toggle adds the group's
+ *   단체 photos tagged with that member (separate count badge), ② 단체 view / group view multi-select '▾ 멤버 태그'
+ *   picker (✓ checks, 모두 포함 AND / 하나라도 OR), ③ lightbox member tag chips (얼굴 수 + names) that jump to that member's view.
  */
 (function () {
   'use strict';
@@ -137,7 +142,7 @@
     return fmtSize(b);
   }
 
-  const APP_VERSION = '1.7.2';
+  const APP_VERSION = '1.8.0';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -735,6 +740,70 @@
     },
   };
 
+  /* ───────────────────────────── v1.8: 단체(group) multi-member face tags ───────────────────────────── */
+  // t_group_tags.json (manifest.tags) = { v:1, kind:'group-members', pilot:false, n, members:{fileId:[멤버,…]}, nfaces:{fileId:N} }
+  // Loaded lazily in the background AFTER the first screen paints, cached in IndexedDB (meta.groupTagsCache, keyed by
+  // the Drive md5Checksum) and kept in memory (fileId -> [members]). Any failure (offline / missing file / auth)
+  // leaves every existing gallery feature working — tag UI simply hides or shows a retry chip.
+  const TAGS_CACHE_KEY = 'groupTagsCache';
+  const Tags = {
+    ready: false, loading: null, members: null, nfaces: null, md5: '', n: 0, error: '', fromCache: false,
+    meta() { const m = Index.manifest; const t = m && m.tags; return (t && t.f) ? t : null; },
+    declaredN() { const t = this.meta(); return (t && Number(t.n)) || 0; },
+    available() { return !!this.meta(); },
+    has(id) { return !!(this.members && Object.prototype.hasOwnProperty.call(this.members, id)); },
+    get(id) { return (this.members && this.members[id]) || null; },
+    faces(id) { return (this.nfaces && this.nfaces[id]) || 0; },
+    count() { return this.members ? Object.keys(this.members).length : 0; },
+    reset() { this.ready = false; this.loading = null; this.members = null; this.nfaces = null; this.md5 = ''; this.n = 0; this.error = ''; this.fromCache = false; },
+    retry() { this.error = ''; this.loading = null; return this.ensure(); },
+    ensure() {
+      if (this.ready) return Promise.resolve(this);
+      if (this.loading) return this.loading;
+      const self = this;
+      this.loading = this._load().catch((e) => {
+        self.error = (e && e.message) || String(e);
+        self.loading = null;
+        return self;
+      });
+      return this.loading;
+    },
+    async _load() {
+      const meta = this.meta();
+      if (!meta) { this.error = 'no_tags_meta'; return this; }
+      let md5 = '';
+      if (Index.mode === 'local') md5 = 'local:' + (Index.version || '') + ':' + (meta.n || 0) + ':' + (meta.f || '');
+      else {
+        const f = Index.files.get(meta.f);
+        if (!f) throw new Error('tags_file_missing');
+        md5 = f.md5Checksum || ('v:' + (Index.manifestMd5 || '') + ':' + meta.f + ':' + (meta.n || 0));
+      }
+      try {
+        const c = await IDB.get('meta', TAGS_CACHE_KEY);
+        if (c && c.members && c.md5 === md5) { this._apply(c.members, c.nfaces || {}, c.md5, c.n || 0, true); return this; }
+      } catch (_) {}
+      let json;
+      if (Index.mode === 'local') {
+        const res = await fetch('data/' + meta.f, { cache: 'no-store' });
+        if (!res.ok) throw new Error('tags_http_' + res.status);
+        json = await res.json();
+      } else {
+        const f = Index.files.get(meta.f);
+        const blob = await driveFetchBlob(f.id, { expectedSize: parseInt(f.size || '0', 10) || 0 });
+        json = JSON.parse(await blob.text());
+      }
+      if (!json || !json.members || typeof json.members !== 'object') throw new Error('tags_invalid');
+      this._apply(json.members, json.nfaces || {}, md5, Number(json.n) || Object.keys(json.members).length, false);
+      try { await IDB.put('meta', TAGS_CACHE_KEY, { md5: this.md5, ts: Date.now(), v: json.v || 1, n: this.n, members: this.members, nfaces: this.nfaces }); } catch (_) {}
+      return this;
+    },
+    _apply(members, nfaces, md5, n, fromCache) {
+      this.members = members; this.nfaces = nfaces; this.md5 = md5; this.n = n; this.fromCache = !!fromCache;
+      this.ready = true; this.error = '';
+      try { onTagsReady(); } catch (_) {}
+    },
+  };
+
   // v1.5: upload/update a small JSON file in the index folder (used only for the user-tapped Drive hearts backup).
   // Never deletes: an existing favs_backup.json is updated in place (same file id), or a new one is created.
   async function driveUploadJson(fileName, parentId, obj) {
@@ -955,6 +1024,8 @@
     searchMode: false, q: '', searchRun: 0,
     // v1.7: smart quick filters (combined with group/member/source/version/kind) + same-day filter
     onlyFavs: false, timeRange: '', bigOnly: false, sameDay: '',
+    // v1.8: 단체 multi-member face tags — member view '단체 사진 포함' + 단체 view multi-select member filter
+    includeGroup: false, incGrp: '', tagMembers: [], tagMode: 'and', tagGrp: '', tagExtra: 0, tagExtraAvail: 0,
     monthBuckets: [], gridStart: 0,
     base: [], list: [], total: 0, rendered: 0, baseOrder: '',
     contextKey: '', allLoaded: false, allItems: null,
@@ -1307,6 +1378,7 @@
       // v1.4: the app always opens on the Home screen (never a restored last view / featured member)
       goHome({ animate: !state.initializedOnce });
       state.initializedOnce = true;
+      scheduleTagsLoad();
       updateOnlineBanner();
       updateAuthUI();
       updateSettingsStatus();
@@ -1719,19 +1791,48 @@
     const src = favMode ? '' : state.src;
     const cutoff = timeCutoffFor(state.timeRange); // v1.7: 24h/7d/30d quick filter (YYYY-MM-DD compare)
     const onlyIds = (!favMode && state.onlyFavs) ? favIds() : null;
+    // v1.8: tag filters are scoped to the current group (member names like 지우 exist in several groups)
+    syncTagResetForGroup();
+    const isArchive = !favMode && scope === 'archive';
+    const memView = isArchive && !!state.grp && isRealMemberName(state.mem);
+    const teamView = isArchive && !!state.grp && (!state.mem || state.mem === '단체');
+    const incGroup = !!(memView && state.includeGroup && Tags.ready);
+    const tagSel = (teamView && Tags.ready && state.tagMembers && state.tagMembers.length) ? state.tagMembers.slice() : null;
+    const tagMode = state.tagMode === 'or' ? 'or' : 'and';
+    let extraN = 0, candN = 0;
     const arr = [];
     const base = state.base;
     for (let i = 0; i < base.length; i++) {
       const it = base[i];
+      let teamCand = false;
       if (!favMode) {
         // v1.6: collected archive (수집) and direct-made shorts (🎬 직접제작) never mix outside the hearts tab
         const made = isMadeItem(it);
         if (scope === 'made' ? !made : made) continue;
         if (state.col && it.col !== state.col) continue;
         if (state.grp && it.grp !== state.grp) continue;
-        if (state.mem && it.mem !== state.mem) continue;
+        if (state.mem && it.mem !== state.mem) {
+          // v1.8: '단체 사진 포함' — same-group 단체 photos whose face tags include this member become extra candidates
+          if (memView && it.mem === '단체' && Tags.ready) {
+            const tg0 = Tags.get(it.id);
+            if (tg0 && tg0.indexOf(state.mem) >= 0) teamCand = true; else continue;
+          } else continue;
+        }
         if (state.ver && it.ver !== state.ver) continue;
         if (onlyIds && !onlyIds.has(it.id)) continue;
+        // v1.8: 단체 뷰 다중 멤버 태그 필터 — 모두 포함(AND) / 하나라도(OR)
+        if (tagSel) {
+          const tg = Tags.get(it.id);
+          if (!tg) continue;
+          let hit = false;
+          if (tagMode === 'and') {
+            hit = true;
+            for (let k = 0; k < tagSel.length; k++) if (tg.indexOf(tagSel[k]) < 0) { hit = false; break; }
+          } else {
+            for (let k = 0; k < tagSel.length; k++) if (tg.indexOf(tagSel[k]) >= 0) { hit = true; break; }
+          }
+          if (!hit) continue;
+        }
       }
       if (state.kind && it.kind !== state.kind) continue;
       if (hideV1 && it.ver === 'v1') continue;
@@ -1746,6 +1847,7 @@
         const nm = it.name.toLowerCase();
         if (nm.indexOf(q) < 0 && (it.mem || '').toLowerCase().indexOf(q) < 0 && (it.grp || '').toLowerCase().indexOf(q) < 0) continue;
       }
+      if (teamCand) { if (!incGroup) { candN++; continue; } extraN++; }
       arr.push(it);
     }
     if (state.sort === 'largest') arr.sort((a, b) => (b.size || 0) - (a.size || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -1753,6 +1855,8 @@
     else if (state.sort === 'random') {
       for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
     } else arr.sort(cmpMediaNewest); // v1.7: real media date (filename) newest — unknown dates last
+    state.tagExtra = extraN;
+    state.tagExtraAvail = candN + extraN;
     state.list = arr;
     state.total = arr.length;
     state.rendered = 0;
@@ -1801,8 +1905,15 @@
       x.onclick = () => { state.col = ''; state.grp = ''; state.contextKey = ''; goHome({ animate: false }); };
       el.appendChild(x);
     }
-    $('sectionCount').textContent = fmtNum(state.total) + '개';
+    const scEl = $('sectionCount');
+    scEl.textContent = fmtNum(state.total) + '개';
+    if (state.tagExtra > 0) {
+      const ex = document.createElement('span'); ex.className = 'cnt-extra'; ex.id = 'sectionCountExtra';
+      ex.textContent = ' (단체 포함 +' + fmtNum(state.tagExtra) + ')';
+      scEl.appendChild(ex);
+    }
     updateHero();
+    renderTagRow();
     renderActiveFilters();
     renderMonthJump();
   }
@@ -1929,7 +2040,7 @@
 
   function applyDeckScope() {
     const favs = state.tab === 'favs';
-    if (favs) { renderPresetStrip(); return; }
+    if (favs) { renderPresetStrip(); renderTagRow(); return; }
     const made = state.scope === 'made';
     const m = manifestRef();
     $('scopeRow').classList.remove('hidden');
@@ -1940,6 +2051,7 @@
     $('v1Toggle').style.display = made ? 'none' : '';
     syncKindSeg();
     renderPresetStrip();
+    renderTagRow();
   }
 
   function switchScope(scope) {
@@ -2266,6 +2378,220 @@
     centerActiveChip(strip);
   }
 
+  /* ───────────────────────────── v1.8: 단체 다중 인물 태그 UI ───────────────────────────── */
+  function isRealMemberName(mem) { return !!mem && mem !== '단체' && mem !== '미분류'; }
+  function tagViewContext() {
+    const archive = state.tab !== 'favs' && !state.searchMode && state.scope !== 'made';
+    const memberView = archive && !!state.grp && isRealMemberName(state.mem);
+    const teamView = archive && !!state.grp && (!state.mem || state.mem === '단체');
+    return { archive, memberView, teamView };
+  }
+  function tagFilterActive() {
+    const c = tagViewContext();
+    return !!(c.teamView && Tags.ready && state.tagMembers && state.tagMembers.length);
+  }
+  function includeGroupActive() {
+    const c = tagViewContext();
+    return !!(c.memberView && state.includeGroup && Tags.ready);
+  }
+  // switching to another group forgets the tag filters (member names are group-scoped); switching member keeps '단체 사진 포함'
+  function syncTagResetForGroup() {
+    if (state.incGrp !== (state.grp || '')) {
+      if (state.incGrp !== '' || state.grp) { state.includeGroup = false; state.tagMembers = []; state.tagMode = 'and'; }
+      state.incGrp = state.grp || '';
+    }
+  }
+  // per-member count of tagged 단체 photos inside the currently loaded group (for the picker sheet)
+  function groupTagMemberCounts() {
+    const out = {}; if (!Tags.ready) return out;
+    const g = currentGroup();
+    const allowed = new Set(((g && g.mem) || []).map((p) => p[0]).filter(isRealMemberName));
+    const base = state.base || [];
+    for (let i = 0; i < base.length; i++) {
+      const it = base[i];
+      if (isMadeItem(it)) continue;
+      const tg = Tags.get(it.id);
+      if (!tg) continue;
+      for (let j = 0; j < tg.length; j++) {
+        const n = tg[j];
+        if (allowed.has(n)) out[n] = (out[n] || 0) + 1;
+      }
+    }
+    return out;
+  }
+  function renderTagRow() {
+    const row = $('tagRow'), tools = $('tagTools');
+    if (!row || !tools) return;
+    const m = manifestRef();
+    const hasTags = !!(m && m.tags && m.tags.f && ((m.tags.n || 0) > 0));
+    const c = tagViewContext();
+    const byG = hasTags ? ((m.tags.byGroup || {})[state.grp] || 0) : 0;
+    if (!hasTags || (!c.memberView && !c.teamView) || (state.grp && byG <= 0)) { row.classList.add('hidden'); tools.textContent = ''; return; }
+    row.classList.remove('hidden');
+    tools.textContent = '';
+    const addText = (txt, cls) => { const s = document.createElement('span'); s.className = cls || 'tag-note'; s.textContent = txt; tools.appendChild(s); return s; };
+    const mkChip = (label, active, fn, title, id) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'chip src-chip tag-chip' + (active ? ' active' : '');
+      b.textContent = label; if (title) b.title = title; if (id) b.id = id;
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.onclick = fn; tools.appendChild(b); return b;
+    };
+    if (!Tags.ready) {
+      if (Tags.error) {
+        mkChip('↻ 인물 태그 다시 불러오기', false, () => { Tags.retry().then(() => { renderTagRow(); }); }, '인물 태그를 다시 불러와요', 'tagRetryBtn');
+        addText('지금은 갤러리 기능만 그대로 쓸 수 있어요', 'tag-note');
+      } else {
+        addText('인물 태그 불러오는 중…', 'tag-note loading');
+      }
+      return;
+    }
+    if (c.memberView) {
+      const mem = state.mem;
+      const avail = state.tagExtraAvail || 0;
+      const on = !!state.includeGroup;
+      if (avail > 0 || on) {
+        const b = mkChip((on ? '✓ 단체 사진 포함 · ' : '단체 사진 포함 · ') + fmtNum(avail), on,
+          () => { state.includeGroup = !state.includeGroup; state.incGrp = state.grp; renderTagRow(); recompute(); },
+          '‘' + mem + '’ 태그가 붙은 ‘' + state.grp + '’ 단체 사진도 함께 보기', 'incGroupToggle');
+        b.classList.add('tag-toggle');
+      } else {
+        addText('‘' + state.grp + '’ 단체 사진 중 ‘' + mem + '’ 태그가 붙은 사진이 없어요', 'tag-note');
+      }
+      return;
+    }
+    // teamView: 단체 폴더 보기 or 그룹 전체 보기 — multi-select member tag filter
+    const sel = state.tagMembers || [];
+    mkChip('▾ 멤버 태그' + (sel.length ? ' · ' + sel.slice(0, 2).join(', ') + (sel.length > 2 ? ' 외 ' + (sel.length - 2) : '') : ''),
+      sel.length > 0, openTagSheet, '단체 사진에서 인물이 태그된 멤버 고르기 (여러 명 선택 가능)', 'tagPickBtn');
+    if (sel.length) {
+      const seg = document.createElement('div'); seg.className = 'tag-mode'; seg.id = 'tagModeRow'; seg.setAttribute('role', 'tablist');
+      [['and', '모두 포함'], ['or', '하나라도']].forEach((p) => {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.mode = p[0];
+        b.className = state.tagMode === p[0] ? 'active' : '';
+        b.textContent = p[1];
+        b.title = p[0] === 'and' ? '고른 멤버가 모두 나오는 사진만' : '고른 멤버 중 한 명이라도 나오면';
+        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', state.tagMode === p[0] ? 'true' : 'false');
+        b.onclick = () => { if (state.tagMode === p[0]) return; state.tagMode = p[0]; renderTagRow(); syncTagSheetMode(); recompute(); };
+        seg.appendChild(b);
+      });
+      tools.appendChild(seg);
+      mkChip('✕ 해제', false, () => { state.tagMembers = []; renderTagRow(); syncTagSheetMode(); recompute(); }, '멤버 태그 필터 해제', 'tagClearBtn');
+    }
+  }
+  function tagSheetMembers() {
+    const counts = groupTagMemberCounts();
+    return Object.keys(counts).map((n) => ({ name: n, n: counts[n] })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'ko'));
+  }
+  function syncTagSheetMode() {
+    qsa('#tagModeSeg button').forEach((b) => { const on = b.dataset.mode === state.tagMode; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    const row = $('tagModeRow'); if (row) qsa('button', row).forEach((b) => { const on = b.dataset.mode === state.tagMode; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+  }
+  function renderTagSheetOptions() {
+    const wrap = $('tagSheetOpts'); if (!wrap) return;
+    wrap.textContent = '';
+    const list = tagSheetMembers();
+    const c = state.grp ? currentGroup() : null;
+    const sub = $('tagSheetSub');
+    if (sub) sub.textContent = c ? ('‘' + c.g + '’ 단체 사진의 인물 태그 · ' + list.length + '명 · 고른 멤버가 ' + (state.tagMode === 'and' ? '모두' : '한 명이라도') + ' 나오는 사진만 보여줘요') : '';
+    if (!list.length) { const d = document.createElement('div'); d.className = 'tag-empty'; d.textContent = '이 그룹에서 불러온 단체 사진에 인물 태그가 없어요.'; wrap.appendChild(d); return; }
+    for (const x of list) {
+      const on = state.tagMembers.indexOf(x.name) >= 0;
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'sort-opt tag-opt' + (on ? ' active' : '');
+      b.dataset.mem = x.name;
+      b.setAttribute('role', 'option'); b.setAttribute('aria-selected', on ? 'true' : 'false');
+      const tx = document.createElement('span'); tx.className = 'so-txt';
+      const m1 = document.createElement('span'); m1.className = 'so-main'; m1.textContent = x.name;
+      const m2 = document.createElement('span'); m2.className = 'so-sub'; m2.textContent = fmtNum(x.n) + '장 · 단체 사진에서 태그됨';
+      tx.appendChild(m1); tx.appendChild(m2);
+      const ck = document.createElement('span'); ck.className = 'so-check'; ck.textContent = on ? '✓' : '';
+      b.appendChild(tx); b.appendChild(ck);
+      b.onclick = () => {
+        const i = state.tagMembers.indexOf(x.name);
+        if (i >= 0) state.tagMembers.splice(i, 1); else state.tagMembers.push(x.name);
+        const nowOn = state.tagMembers.indexOf(x.name) >= 0;
+        b.classList.toggle('active', nowOn); b.setAttribute('aria-selected', nowOn ? 'true' : 'false'); ck.textContent = nowOn ? '✓' : '';
+        renderTagRow(); recompute();
+      };
+      wrap.appendChild(b);
+    }
+  }
+  function openTagSheet() {
+    if (!Tags.ready) { toast('인물 태그를 아직 불러오는 중이에요', 1800); return; }
+    const c = state.grp ? currentGroup() : null;
+    const t = $('tagSheetTitle'); if (t) t.textContent = (c ? c.g + ' ' : '') + '단체 멤버 태그';
+    syncTagSheetMode(); renderTagSheetOptions();
+    openSheet('tagSheet');
+  }
+  function bindTagSheet() {
+    qsa('#tagModeSeg button').forEach((b) => { b.onclick = () => { if (state.tagMode === b.dataset.mode) return; state.tagMode = b.dataset.mode; syncTagSheetMode(); renderTagSheetOptions(); renderTagRow(); recompute(); }; });
+    const clr = $('tagSheetClear'); if (clr) clr.onclick = () => { state.tagMembers = []; syncTagSheetMode(); renderTagSheetOptions(); renderTagRow(); recompute(); };
+    const done = $('tagSheetDone'); if (done) done.onclick = () => closeSheet('tagSheet');
+  }
+
+  // v1.8: lightbox 인물 태그 칩 — 얼굴 수 + 멤버 이름 칩, 칩을 누르면 그 멤버 보기로 이동
+  function renderLightboxTags(it) {
+    const box = $('lbTags'); if (!box) return;
+    if (!it) { box.hidden = true; box.textContent = ''; return; }
+    if (Tags.available() && !Tags.ready) {
+      if (Tags.error) { box.hidden = true; box.textContent = ''; return; }
+      box.hidden = false; box.textContent = '';
+      const s = document.createElement('span'); s.className = 'lb-tags-loading'; s.textContent = '👥 인물 태그 불러오는 중…';
+      box.appendChild(s); return;
+    }
+    const tg = (Tags.ready && Tags.get(it.id)) || null;
+    if (!tg || !tg.length) { box.hidden = true; box.textContent = ''; return; }
+    const nf = Tags.faces(it.id) || 0;
+    box.hidden = false; box.textContent = '';
+    const head = document.createElement('span'); head.className = 'lb-tags-head';
+    head.textContent = nf > 0 ? ('👥 얼굴 ' + nf + '명') : ('👥 ' + tg.length + '명');
+    box.appendChild(head);
+    for (let i = 0; i < tg.length; i++) {
+      const name = tg[i];
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'lb-tag'; b.dataset.mem = name;
+      b.textContent = name;
+      b.title = '‘' + name + '’ 멤버 보기로 이동';
+      b.onclick = () => jumpToTagMember(name);
+      box.appendChild(b);
+    }
+  }
+  function jumpToTagMember(mem) {
+    const it = currentItem();
+    const grp = it && it.grp;
+    if (!grp) { toast('그룹 정보가 없어 이동할 수 없어요'); return; }
+    closeLightbox(false);
+    lbScrollY = 0;
+    if (state.random.active) leaveRandomForNav();
+    state.sameDay = '';
+    state.includeGroup = false; state.tagMembers = []; state.tagMode = 'and';
+    openGroup(grp, mem, '사진');
+    toast('👥 ' + mem + ' 멤버 보기로 이동했어요 · ' + grp, 2000);
+  }
+  function scheduleTagsLoad() {
+    if (!Tags.available()) return;
+    const run = () => { Tags.ensure().then(() => { if (!Tags.ready) { try { renderTagRow(); } catch (_) {} } }); };
+    const start = () => {
+      if (typeof requestIdleCallback === 'function') { try { requestIdleCallback(run, { timeout: 2500 }); return; } catch (_) {} }
+      setTimeout(run, 400);
+    };
+    setTimeout(start, 700);
+  }
+  function onTagsReady() {
+    try { renderTagRow(); } catch (_) {}
+    try {
+      if ($('lightbox') && $('lightbox').classList.contains('open')) {
+        const it = currentItem();
+        if (it) { renderLightboxTags(it); $('lbInfo').innerHTML = infoHtml(it); }
+      }
+    } catch (_) {}
+    try {
+      if (state.initialized && state.tab === 'library' && state.scope !== 'made' && !state.searchMode && state.grp) {
+        saveScrollNow(); recompute(); restoreScrollFor(viewScrollKey());
+      }
+    } catch (_) {}
+  }
+
   function renderActiveFilters() {
     const bar = $('activeFilters'); if (!bar) return;
     const chips = [];
@@ -2277,6 +2603,8 @@
       if (state.col) { const c = currentCollection(); add('컬렉션: ' + (c ? c.label : state.col), () => { state.col = ''; state.grp = ''; state.contextKey = ''; goHome({ animate: false }); }, '컬렉션 해제'); }
       if (state.grp) add('그룹: ' + state.grp, () => { saveScrollNow(); state.grp = ''; state.mem = ''; state.contextKey = ''; state.base = []; state.list = []; state.total = 0; renderGroupStrip(); renderMemberStrip(); updateTitle(); ensureContext(); }, '그룹 해제 (전체 보관함)');
       if (state.mem) add('멤버: ' + state.mem, () => { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); }, '멤버 해제');
+      if (includeGroupActive()) add('단체 사진 포함 +' + fmtNum(state.tagExtra), () => { state.includeGroup = false; renderTagRow(); recompute(); }, '단체 사진 포함 끄기');
+      if (tagFilterActive()) add('멤버 태그: ' + state.tagMembers.join(', ') + ' (' + (state.tagMode === 'or' ? '하나라도' : '모두 포함') + ')', () => { state.tagMembers = []; state.tagMode = 'and'; renderTagRow(); syncTagSheetMode(); recompute(); }, '멤버 태그 필터 해제');
       if (state.src) add('출처: #' + state.src, () => { state.src = ''; renderSourceStrip(); recompute(); }, '출처 해제');
       if (state.ver) add('버전: ' + (state.ver === 'solo' ? '단독' : state.ver), () => { state.ver = ''; renderVerStrip(); syncV1Toggle(); recompute(); }, '버전 해제');
       if (state.kind !== defaultKindForScope()) add('종류: ' + (state.kind || '전체'), () => { state.kind = defaultKindForScope(); syncKindSeg(); recompute(); }, '종류 초기화');
@@ -2306,6 +2634,7 @@
     if (state.searchMode) { exitSearchMode(false); const sw = $('searchWrap'); if (sw) sw.classList.remove('open'); }
     if (state.random.active) leaveRandomForNav();
     state.mem = ''; state.col = ''; state.src = ''; state.ver = '';
+    state.includeGroup = false; state.tagMembers = []; state.tagMode = 'and';
     state.timeRange = ''; state.bigOnly = false; state.onlyFavs = false; state.sameDay = ''; state.hideV1 = true; savePrefs();
     state.contextKey = ''; state.baseOrder = '';
     if (state.tab === 'favs') {
@@ -3992,6 +4321,13 @@
       ['분류', `${it.grp || '-'} · ${it.mem || '-'}` + (it.ver ? ` · ${it.ver}` : '') + (it.col ? ` · ${it.col}` : '')],
       ['Drive ID', it.id],
     ];
+    if (Tags.ready) {
+      const tg = Tags.get(it.id);
+      if (tg && tg.length) {
+        const nf = Tags.faces(it.id);
+        rows.splice(6, 0, ['인물 태그', tg.join(' · ') + (nf ? ` (얼굴 ${nf}명)` : '')]);
+      }
+    }
     return rows.map((r) => '<div><b>' + escapeHtml(r[0]) + '</b> ' + escapeHtml(String(r[1] == null ? '' : r[1])) + '</div>').join('');
   }
 
@@ -4080,6 +4416,7 @@
     if (sdBtn) { sdBtn.hidden = !md; sdBtn.disabled = !md; }
     $('lbInfo').innerHTML = infoHtml(it);
     $('lbInfo').classList.remove('open');
+    renderLightboxTags(it);
     const liked = isFav(it.id);
     $('lbLike').classList.toggle('liked', liked);
     $('lbLikeTxt').textContent = liked ? '담김' : '하트';
@@ -4282,6 +4619,7 @@
     cleanupMedia();
     setLightboxLock(false);
     $('lightbox').classList.remove('open');
+    const lbt = $('lbTags'); if (lbt) { lbt.hidden = true; lbt.textContent = ''; }
     state.lbIdx = -1;
     // v1.7: make sure the library is left at the exact place it was opened from
     const y = (restoreScroll === false) ? 0 : lbScrollY;
@@ -4544,6 +4882,7 @@
     if ($('ctxSheet').classList.contains('open')) { closeSheet('ctxSheet'); return true; }
     if ($('settingsSheet').classList.contains('open')) { closeSheet('settingsSheet'); return true; }
     if ($('statsSheet').classList.contains('open')) { closeSheet('statsSheet'); return true; }
+    if ($('tagSheet').classList.contains('open')) { closeSheet('tagSheet'); return true; }
     if ($('sortSheet').classList.contains('open')) { closeSheet('sortSheet'); return true; }
     if ($('insightsSheet').classList.contains('open')) { closeSheet('insightsSheet'); return true; }
     if ($('changelogSheet').classList.contains('open')) { closeSheet('changelogSheet'); return true; }
@@ -4659,6 +4998,7 @@
     qsa('[data-close]').forEach((b) => { b.onclick = () => closeSheet(b.dataset.close); });
     qsa('.sheet-backdrop').forEach((bg) => { bg.addEventListener('click', (e) => { if (e.target === bg && bg.id !== 'ctxSheet') bg.classList.remove('open'); }); });
     $('ctxSheet').addEventListener('click', (e) => { if (e.target === $('ctxSheet')) closeSheet('ctxSheet'); });
+    bindTagSheet();
     $('statsToChangelog').onclick = () => { closeSheet('statsSheet'); openSheet('changelogSheet'); };
     if ($('statsToInsights')) $('statsToInsights').onclick = () => { closeSheet('statsSheet'); openInsights(); };
     if ($('offlineRetry')) $('offlineRetry').onclick = () => { updateOnlineBanner(); swCheckUpdate(true); if (navigator.onLine !== false) toast('다시 연결됐어요'); else toast('아직 오프라인이에요 — 인터넷 연결을 확인해 주세요', 2200); };
@@ -5052,6 +5392,7 @@
     Index.manifest = null; Index.mem.clear(); Index.files.clear(); Index.expected.clear(); Index.manifestMd5 = ''; Index.manifestReused = false;
     Index.made = null; Index.madeItems = null;
     INS.data = null; INS.md5 = ''; INS.error = ''; INS.busy = false;
+    Tags.reset();
     scrollMem.clear(); pendingScroll = null;
     if (state.random.active) leaveRandomForNav();
     state.allLoaded = false; state.allItems = null; state.contextKey = '';
@@ -5074,6 +5415,7 @@
       state.initialized = true;
       initUIFromManifest();
       await Index.loadMadeData();
+      scheduleTagsLoad();
       if (state.tab === 'library') { state.contextKey = ''; await ensureContext(); }
       else goHome({ animate: false });
       updateSettingsStatus();
@@ -5254,5 +5596,8 @@
     selectAllRendered, clearSelection, updateSelSummary, selSizeBytes, updateOnlineBanner, saveScrollNow, restoreScrollFor,
     viewScrollKey, scrollMem, isBigItem, timeCutoffFor, favIds, closeSheet,
     mediaDateOf, itemMediaDate, cmpMediaNewest, cmpMediaOldest, setSort, openSortMenu, openDensityMenu, openAspectMenu,
-    jumpToMonth, computeMonthBuckets, updateMonthJumpActive, showSameDayFromLightbox, renderMonthJump, fmtTileSize, renderGridFrom, fmtSizeDec };
+    jumpToMonth, computeMonthBuckets, updateMonthJumpActive, showSameDayFromLightbox, renderMonthJump, fmtTileSize, renderGridFrom, fmtSizeDec,
+    // v1.8 additions — 단체 multi-member tags
+    Tags, renderTagRow, openTagSheet, renderTagSheetOptions, renderLightboxTags, jumpToTagMember, onTagsReady, tagViewContext,
+    tagFilterActive, includeGroupActive, groupTagMemberCounts, scheduleTagsLoad, isRealMemberName };
 })();

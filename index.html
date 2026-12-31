@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.7.2&b=1">
+<link rel="stylesheet" href="app.css?v=1.8.0&b=1">
 </head>
 <body>
 
@@ -46,7 +46,7 @@
     <div>
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.7.2</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.8.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -139,6 +139,10 @@
     <div class="cat-row hidden" id="memberRow">
       <span class="cat-lbl">멤버</span>
       <div class="strip" id="memberStrip"></div>
+    </div>
+    <div class="cat-row hidden" id="tagRow">
+      <span class="cat-lbl">태그</span>
+      <div class="tag-tools" id="tagTools"></div>
     </div>
     <div class="cat-row" id="sourceRow">
       <span class="cat-lbl">출처</span>
@@ -337,7 +341,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.7.2</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.8.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -391,12 +395,45 @@
   </div>
 </div>
 
+<!-- v1.8: 단체 멤버 태그 multi-select sheet (✓ 체크 · 모두 포함 AND / 하나라도 OR) -->
+<div class="sheet-backdrop" id="tagSheet" style="z-index:186">
+  <div class="sheet tag-sheet">
+    <div class="sheet-hdr">
+      <div class="sheet-title" id="tagSheetTitle">단체 멤버 태그</div>
+      <button class="icon-btn" data-close="tagSheet" type="button">닫기</button>
+    </div>
+    <div class="tag-sheet-sub" id="tagSheetSub"></div>
+    <div class="tag-mode-row">
+      <span class="tm-lbl">선택한 멤버가</span>
+      <div class="tag-mode" id="tagModeSeg" role="tablist" aria-label="멤버 태그 결합 방식">
+        <button type="button" data-mode="and" role="tab">모두 포함</button>
+        <button type="button" data-mode="or" role="tab">하나라도</button>
+      </div>
+    </div>
+    <div class="tag-opts" id="tagSheetOpts" role="listbox" aria-multiselectable="true"></div>
+    <div class="tag-sheet-foot">
+      <button class="set-btn" id="tagSheetClear" type="button">선택 해제</button>
+      <button class="set-btn primary" id="tagSheetDone" type="button">완료</button>
+    </div>
+  </div>
+</div>
+
 <!-- Changelog sheet -->
 <div class="sheet-backdrop" id="changelogSheet" style="z-index:180">
   <div class="sheet">
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.8.0 <span class="ver-pill" style="margin-left:4px;">단체 다중 인물 태그 · 28,700건</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>👥 단체 사진 인물 태그</b>: 단체 사진 <b>28,700장</b>에 붙은 인물 태그(<b>55,310개</b> · 9개 그룹 · 얼굴 검출 수 포함)를 앱에 연결했어요. 태그 파일(<code>t_group_tags.json</code>, 2.7MB)은 첫 화면을 그린 뒤 <b>백그라운드로 천천히</b> 불러와 <b>IndexedDB + 메모리</b>에 캐시해요.느려짐 없고, 오프라인·로드 실패여도 기존 갤러리는 그대로 동작해요.</li>
+        <li><b>➕ 멤버 뷰 ‘단체 사진 포함’</b>: 예를 들어 <b>아이브 › 리즈</b>에서 <b>단체 사진 포함</b>을 켜면, 같은 그룹 단체 사진 중 <b>리즈가 태그된 사진</b>만 함께 보여줘요. 새 개수는 <code>개수 (단체 포함 +N)</code>와 활성 필터 칩으로 따로 표시되고, 태그 줄 칩에 추가될 사진 수가 미리 보여요.</li>
+        <li><b>☑️ 단체 뷰 ‘▾ 멤버 태그’ 다중 선택</b>: <b>단체</b> 멤버 보기(또는 그룹 전체 보기)에서 <b>▾ 멤버 태그</b>를 열어 1명 또는 여러 명을 <b>✓ 체크</b>로 고르고, <b>모두 포함(AND)</b>·<b>하나라도(OR)</b>로 필터링해요. 멤버별 태그 사진 수도 함께 보여줘요.</li>
+        <li><b>🏷️ 뷰어 인물 태그 칩</b>: 태그가 있는 사진은 라이트박스 아래에 <code>👥 얼굴 N명</code>과 <b>인물 이름 칩</b>(예: 리즈 · 장원영 · 안유진)을 보여주고, 칩을 누르면 그 멤버의 보기로 <b>바로 이동</b>해요. 정보(<b>i</b>) 패널에도 인물 태그가 표시돼요.</li>
+        <li><b>📈 인덱스 43.9만 건</b>: 드라이브 인덱스를 <b>439,591건 · 2,017.0GB</b>로 동기화했어요 — 수집 아카이브 423,000여 건 + 🎬 직접제작 쇼츠, 66개 그룹.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.7.2 <span class="ver-pill" style="margin-left:4px;">kastden 출처 · 인덱스 43.6만 건</span></div>
@@ -527,6 +564,7 @@
   </div>
   <div class="lb-info" id="lbInfo"></div>
   <div class="lb-bottom">
+    <div class="lb-tags" id="lbTags" hidden></div>
     <div class="lb-badges" id="lbBadges"></div>
     <div class="lb-title" id="lbTitle"></div>
     <div class="lb-sub" id="lbSub"></div>
@@ -556,6 +594,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.7.2&b=1" defer></script>
+<script src="app.js?v=1.8.0&b=1" defer></script>
 </body>
 </html>

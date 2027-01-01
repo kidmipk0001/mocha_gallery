@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.9.0&b=1">
+<link rel="stylesheet" href="app.css?v=1.9.1&b=1">
 </head>
 <body>
 
@@ -47,7 +47,7 @@
     <div class="brand-block">
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.9.0</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.9.1</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
@@ -342,7 +342,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.9.0</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.9.1</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -425,6 +425,16 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.9.1 <span class="ver-pill" style="margin-left:4px;">썸네일 화질 · 불러오기 전면 개선</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🔍 선명한 썸네일</b>: 타일의 실제 표시 폭 × 기기 화소 밀도(최대 3배)에 맞춰 드라이브 썸네일을 <b>정확한 크기 · 얼굴 중심 크롭</b>으로 요청해요(작은 화면에서도 또렷하고, 긴 사진·가로 사진이 잘려 흐려지던 문제 해결).</li>
+        <li><b>🧭 끊김 없는 불러오기</b>: 한 번에 6~8장씩만 요청하는 <b>대기열</b>로 429 폭주를 막고, 화면 가까운 사진을 먼저, 다음 화면은 미리 받아요. 실패하면 0.3초 → 0.8초 → 1.5초 → 2.6초 <b>지수 백오프</b>로 다시 시도하고, 크롭 → 중앙 크롭 → 박스 맞춤 → 크기 → 링크 갱신 → 드라이브 썸네일 순서로 <b>폴백</b>해요.</li>
+        <li><b>🖼️ 부드러운 표시</b>: 디코딩이 끝난 사진만 살짝 페이드인하고, 인물 사진 얼굴이 잘리지 않게 위치를 잡았어요. 그리드가 바뀌어도 이미 본 썸네일은 깜빡이지 않아요.</li>
+        <li><b>⚡ 라이트박스 즉시 미리보기</b>: 사진을 열면 작은 미리보기가 먼저 뜨고, 이어서 고화질(1600/2048)이 <b>크로스페이드</b>로 올라와요. 앞뒤 1장은 고화질, 2장은 미리보기로 미리 받아 둬요.</li>
+        <li><b>🦴 정돈된 로딩</b>: 인덱스를 불러오는 동안 빈 화면 대신 그리드 모양의 <b>스켈레톤 타일</b>과 진행률을 보여줘요. 서비스워커 캐시를 <code>mg-pwa-v1.9.1</code>로 올렸어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.9.0 <span class="ver-pill" style="margin-left:4px;">디자인 · UI · 시안성 전면 개편</span></div>
@@ -563,6 +573,7 @@
   </div>
   <div class="lb-stage" id="lbStage">
     <button class="lb-nav prev" id="lbPrev" type="button" aria-label="이전"><svg class="glyph" aria-hidden="true"><use href="#i-left"></use></svg></button>
+    <img id="lbImgPreview" alt="" draggable="false" hidden>
     <img id="lbImg" alt="" draggable="false">
     <video id="lbVideo" controls playsinline preload="metadata" hidden></video>
     <button class="lb-play-overlay" id="lbPlay" type="button" aria-label="재생" hidden>▶</button>
@@ -606,6 +617,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.9.0&b=1" defer></script>
+<script src="app.js?v=1.9.1&b=1" defer></script>
 </body>
 </html>

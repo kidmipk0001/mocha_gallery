@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.9.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.9.1
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -39,6 +39,13 @@
  *   quiet photo tiles (hover-only source + save on desktop, kind/heart badges only); 정리된 lightbox (solid black,
  *   one meta line, 44px member tag chips); 단체 사진 포함 switch + ✓ tag sheet with live result count; 3-col uniform
  *   home quick cards + slim random banner; consistent radius/spacing/stroke tokens; 320px dock never clips.
+ * - v1.9.1: thumbnail quality & loading overhaul — DPR-aware thumbnail URLs (exact tile box × devicePixelRatio,
+ *   capped 3x, quantised, smart face-crop `=w-h-p-nu` with centre-crop/box-fit/size fallbacks), robust link
+ *   rewriter that handles both `=s220` and `=w506-h285-p-k-nu-iv1` Drive tails (query strings preserved),
+ *   one bounded image loader (6–8 concurrent, visible-first queue, cancel on grid swap, adaptive cool-down) with
+ *   exponential-backoff retries and a single-file link refresh + drive.google.com thumbnail fallback, smooth
+ *   decode-then-fade tile reveal, `object-position: center 20%`, skeleton tiles while a shard loads, lightbox
+ *   instant low-res preview → hi-res crossfade, ±1 hi / ±2 preview neighbour prefetch, refined load bar.
  */
 (function () {
   'use strict';
@@ -149,7 +156,7 @@
     return fmtSize(b);
   }
 
-  const APP_VERSION = '1.9.0';
+  const APP_VERSION = '1.9.1';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -836,21 +843,40 @@
   /* ───────────────────────────── Thumbnail URL service (IndexedDB cached) ───────────────────────────── */
   const THUMB_TTL = 6 * 3600 * 1000;
   const Thumb = {
-    urlMem: new Map(), pend: new Map(), folderMem: new Map(), folderPend: new Map(),
-    queue: [], active: 0, MAX_FETCH: 3,
+    urlMem: new Map(), pend: new Map(), folderMem: new Map(), folderPend: new Map(), loaded: new Map(),
+    queue: [], active: 0, MAX_FETCH: 4,
     url(fid) { return this.urlMem.get(fid) || ''; },
-    reset() { this.urlMem.clear(); this.pend.clear(); this.folderMem.clear(); this.folderPend.clear(); this.queue.length = 0; },
+    reset() { this.urlMem.clear(); this.pend.clear(); this.folderMem.clear(); this.folderPend.clear(); this.loaded.clear(); this.queue.length = 0; },
+    // v1.9.1: session-memory of thumbnails already painted once — re-rendered tiles reuse them without a fade/shimmer flash
+    noteLoaded(fid, url) {
+      if (!fid || !url) return;
+      this.loaded.set(fid, url);
+      if (this.loaded.size > 6000) { const k = this.loaded.keys().next().value; this.loaded.delete(k); }
+    },
+    wasLoaded(fid, url) { return !!url && this.loaded.get(fid) === url; },
 
     async get(fid, parent, force) {
       if (!force && this.urlMem.has(fid)) return this.urlMem.get(fid);
       if (this.pend.has(fid)) return this.pend.get(fid);
       const p = (async () => {
         try {
+          if (force) {
+            // v1.9.1: refresh ONE expired/broken link with a single files.get instead of re-listing the whole folder
+            const fresh = await this.refreshOne(fid).catch((e) => { if (e instanceof AuthError) throw e; return ''; });
+            if (fresh) return fresh;
+            if (parent) {
+              const err = await this.ensureFolder(parent, true);
+              if (err instanceof AuthError) throw err;
+            }
+            const rec2 = await IDB.get('thumbs', fid).catch(() => null);
+            if (rec2 && rec2.u) { this.urlMem.set(fid, rec2.u); return rec2.u; }
+            return '';
+          }
           let rec = null;
-          if (!force) { try { rec = await IDB.get('thumbs', fid); } catch (_) {} }
+          try { rec = await IDB.get('thumbs', fid); } catch (_) {}
           if (rec && rec.u && (Date.now() - (rec.t || 0)) < THUMB_TTL) { this.urlMem.set(fid, rec.u); return rec.u; }
           if (parent) {
-            const err = await this.ensureFolder(parent, force || !!rec);
+            const err = await this.ensureFolder(parent, !!rec);
             if (err instanceof AuthError) throw err;
           }
           rec = await IDB.get('thumbs', fid).catch(() => null);
@@ -860,6 +886,17 @@
       })();
       this.pend.set(fid, p);
       return p;
+    },
+
+    async refreshOne(fid) {
+      if (!fid) return '';
+      const res = await authFetch(`${DRIVE_API}/files/${enc(fid)}?fields=id,thumbnailLink&supportsAllDrives=true`);
+      if (!res.ok) { const err = new Error('drive_thumb_refresh_' + res.status); err.status = res.status; throw err; }
+      const d = await res.json();
+      if (!d || !d.thumbnailLink) return '';
+      this.urlMem.set(fid, d.thumbnailLink);
+      try { await IDB.put('thumbs', fid, { u: d.thumbnailLink, t: Date.now() }); } catch (_) {}
+      return d.thumbnailLink;
     },
 
     ensureFolder(parent, force) {
@@ -893,7 +930,22 @@
         const ts = await IDB.get('folders', parent);
         if (ts && (Date.now() - ts) < THUMB_TTL) return null;
       } catch (_) {}
-      const files = await driveListAll(`'${parent}' in parents and trashed=false`, { fields: 'nextPageToken,files(id,thumbnailLink)', pageSize: 1000, maxPages: 25 });
+      // v1.9.1: folder listing retries transient network / Drive 5xx / 429 errors with backoff (0.5s → 2s)
+      let files = null, lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          files = await driveListAll(`'${parent}' in parents and trashed=false`, { fields: 'nextPageToken,files(id,thumbnailLink)', pageSize: 1000, maxPages: 25 });
+          lastErr = null; break;
+        } catch (e) {
+          lastErr = e;
+          if (e instanceof AuthError) throw e;
+          const m = /drive_list_(\d+)/.exec(String((e && e.message) || ''));
+          const code = Number(e && e.status) || (m ? Number(m[1]) : 0);
+          if (code >= 400 && code < 500 && code !== 429) break; // permanent client error: no retry
+          if (attempt < 3) await sleep(500 * attempt * attempt);
+        }
+      }
+      if (!files) throw lastErr || new Error('drive_list_failed');
       const now = Date.now();
       const entries = [];
       for (const f of files) {
@@ -910,10 +962,279 @@
     },
   };
 
+  /* ───────────────────────────── v1.9.1: responsive thumbnail URLs ───────────────────────────── */
+  // Drive v3 `thumbnailLink` comes in two shapes: `…/<id>=s220` (old) and `…/drive-storage/<tok>=w506-h285-p-k-nu-iv1`
+  // (new). We rewrite ONLY the trailing `=…` parameter segment and keep any `?resourcekey=…` query intact.
+  // (The old sizedThumb only matched `=s\d+` and appended a second `=s360` to the new shape → broken image.)
+  const THUMB_CROP_MIN = 180, THUMB_TILE_MAX = 480, THUMB_DPR_CAP = 3;
+  function thumbBase(link) {
+    if (!link) return null;
+    const q = String(link).indexOf('?');
+    const path = q >= 0 ? link.slice(0, q) : String(link);
+    const query = q >= 0 ? link.slice(q) : '';
+    if (/[?&]sz=/.test(query)) return { kind: 'sz', path: path, query: query };
+    const m = /^(.*=)(?:s\d+|w\d+|h\d+)(?:-[a-z0-9]+)*$/i.exec(path);
+    if (m) return { kind: 'path', base: m[1], query: query };
+    if (/=$/.test(path)) return { kind: 'path', base: path, query: query };
+    return { kind: 'path', base: path + '=', query: query };
+  }
+  function thumbWith(link, tokens) {
+    const b = thumbBase(link);
+    if (!b) return '';
+    const param = tokens.join('-');
+    if (b.kind === 'sz') {
+      if (/[?&]sz=/.test(b.query)) return b.path + b.query.replace(/([?&]sz=)[^&]*/, '$1' + param);
+      return b.path + b.query + (b.query ? '&' : '?') + 'sz=' + param;
+    }
+    return b.base + param + b.query;
+  }
+  // Legacy-compatible size cap (`=s{size}`) — kept as the last fallback / for callers that only need the longest side.
   function sizedThumb(link, size) {
     if (!link) return '';
-    const out = link.replace(/=s\d+([^=]*)$/, '=s' + size + '$1');
-    return out !== link ? out : link + '=s' + size;
+    const s = Math.max(1, Math.round(Number(size) || 360));
+    return thumbWith(link, ['s' + s]);
+  }
+  // Fit inside width, aspect preserved, never upscaled — hero covers, lightbox hi-res, previews
+  function thumbFitUrl(link, w) {
+    if (!link) return '';
+    return thumbWith(link, ['w' + Math.max(1, Math.round(Number(w) || 480)), 'nu']);
+  }
+  // Fill an exact w×h box: face-aware smart crop ('p') or centre crop ('c') — matches the 3:4 tile with no wasted pixels
+  function thumbCropUrl(link, w, h, mode) {
+    if (!link) return '';
+    const m = mode === 'c' ? 'c' : 'p';
+    return thumbWith(link, ['w' + Math.max(1, Math.round(Number(w) || 360)), 'h' + Math.max(1, Math.round(Number(h) || 480)), m, 'nu']);
+  }
+  function thumbUrlCandidates(link, opt) {
+    opt = opt || {};
+    if (!link) return [];
+    const w = Math.max(1, Math.round(Number(opt.w) || 360));
+    const out = [];
+    if (opt.h) {
+      const h = Math.max(1, Math.round(Number(opt.h) || Math.round(w * 4 / 3)));
+      out.push(thumbCropUrl(link, w, h, 'p'));                     // 1. face-aware fill crop (tiles & cards)
+      out.push(thumbCropUrl(link, w, h, 'c'));                     // 2. centre fill crop
+      out.push(thumbWith(link, ['w' + w, 'h' + h, 'nu']));         // 3. box fit — CSS object-fit + object-position handle it
+      out.push(sizedThumb(link, Math.max(w, h)));                  // 4. legacy longest-side size
+    } else {
+      out.push(thumbFitUrl(link, w));                              // 1. fit width, no upscaling
+      out.push(thumbWith(link, ['w' + w]));                        // 2. bare width
+      out.push(sizedThumb(link, w));                               // 3. legacy longest-side size
+    }
+    return out.filter((u, i) => u && out.indexOf(u) === i);
+  }
+  // Last resort: Drive's public thumbnail endpoint — answered with the browser's own Google session cookie when present.
+  function driveThumbFallback(fid, w) {
+    if (!fid) return '';
+    return 'https://drive.google.com/thumbnail?id=' + enc(fid) + '&sz=w' + Math.max(120, Math.round(Number(w) || 360));
+  }
+  function thumbDpr() { return clamp(Number(window.devicePixelRatio) || 1, 1, THUMB_DPR_CAP); }
+  function quantizeThumbPx(px, step) {
+    step = step || 60;
+    return clamp(Math.ceil((Number(px) || 0) / step) * step, THUMB_CROP_MIN, THUMB_TILE_MAX);
+  }
+  // Actual rendered tile width × DPR → quantised request box (3:4 portrait, or square when 1:1 mode is on).
+  function tileThumbBox(tile) {
+    const dpr = thumbDpr();
+    let cw = 0;
+    try { cw = tile ? tile.getBoundingClientRect().width : 0; } catch (_) {}
+    if (!(cw > 40)) cw = (window.innerWidth || 390) / (state.cols || 3);
+    const w = quantizeThumbPx(cw * dpr, 60);
+    let square = false;
+    try { const g = tile && tile.closest('.grid'); square = !!(g && g.classList.contains('square')); } catch (_) {}
+    return { w: w, h: square ? w : Math.min(640, Math.round(w * 4 / 3)), dpr: dpr, square: square };
+  }
+  function coverThumbBox(img, aspect) {
+    const dpr = thumbDpr();
+    let cw = 0;
+    try { const host = img && img.parentElement; cw = host ? host.getBoundingClientRect().width : 0; } catch (_) {}
+    if (!(cw > 40)) cw = 180;
+    let w = Math.ceil(clamp(cw * dpr * 1.08, 360, 960) / 120) * 120;
+    w = clamp(w, 360, 960);
+    return { w: w, h: Math.round(w / (aspect || (4 / 3))), dpr: dpr };
+  }
+
+  /* ───────────────────────────── v1.9.1: bounded image loader (queue · retry · fallback) ───────────────────────────── */
+  // One queue for every Drive thumbnail: 4–8 concurrent depending on screen/network, near-viewport images jump
+  // ahead of far preloads, jobs are cancelled when a grid is discarded or the lightbox moves on, and each image
+  // walks a fallback chain with exponential backoff (backoff 0.3s → 0.8s → 1.5s → 2.6s).
+  const ImgLoader = {
+    max: 8, active: 0, hi: [], lo: [], seq: 0, throttleUntil: 0, _throttleTimer: 0, recentFails: [], jobSet: new Set(), _configured: false,
+    byImg: (typeof WeakMap !== 'undefined') ? new WeakMap() : null,
+    stats: { queued: 0, started: 0, ok: 0, retried: 0, fallbacks: 0, failed: 0, cancelled: 0 },
+    defaultMax() {
+      let n = 8;
+      try {
+        if ((window.innerWidth || 1024) < 720) n = 6;
+        const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        if (c && c.saveData) n = 4;
+        else if (c && /(^|-)2g$/.test(c.effectiveType || '')) n = 4;
+        else if (c && c.effectiveType === '3g') n = 5;
+      } catch (_) {}
+      return n;
+    },
+    configure() { this._configured = true; this.max = this.defaultMax(); return this.max; },
+    setMax(n) { this._configured = true; this.max = clamp(Number(n) || 8, 1, 16); this.pump(); return this.max; },
+    resetStats() { this.stats = { queued: 0, started: 0, ok: 0, retried: 0, fallbacks: 0, failed: 0, cancelled: 0 }; this.recentFails = []; this.throttleUntil = 0; },
+    load(img, spec) {
+      if (!img || !spec) return Promise.resolve({ cancelled: true });
+      if (!this._configured) this.configure();
+      this.cancel(img);
+      const job = { img: img, spec: spec || {}, cancelled: false, started: false, attempts: 0, _res: null, _rej: null, _abort: null };
+      const p = new Promise((res, rej) => { job._res = res; job._rej = rej; });
+      if (this.byImg) this.byImg.set(img, job);
+      this.jobSet.add(job);
+      this.stats.queued++;
+      if (spec.urgent) {
+        // lightbox preview / hi-res jump ahead of grid preloads, preserving call order (preview before hi-res)
+        job.urgent = true;
+        let i = 0; while (i < this.hi.length && this.hi[i].urgent) i++;
+        this.hi.splice(i, 0, job);
+      } else (spec.priority === 'lo' ? this.lo : this.hi).push(job);
+      this.pump();
+      return p;
+    },
+    cancel(img) {
+      const job = this.byImg ? this.byImg.get(img) : null;
+      if (!job) return false;
+      job.cancelled = true;
+      if (this.byImg) this.byImg.delete(img);
+      this.jobSet.delete(job);
+      if (!job.started) {
+        const arr = job.spec.priority === 'lo' ? this.lo : this.hi;
+        const i = arr.indexOf(job);
+        if (i >= 0) arr.splice(i, 1);
+      }
+      if (job._abort) { try { job._abort(); } catch (_) {} }
+      this.stats.cancelled++;
+      if (job._res) job._res({ cancelled: true });
+      return true;
+    },
+    pump() {
+      if (this.active >= this.max) return;
+      if (this.throttleUntil && Date.now() < this.throttleUntil) {
+        if (!this._throttleTimer) {
+          this._throttleTimer = setTimeout(() => { this._throttleTimer = 0; this.pump(); }, Math.max(40, this.throttleUntil - Date.now()));
+        }
+        return;
+      }
+      while (this.active < this.max && (this.hi.length || this.lo.length)) {
+        const job = this.hi.length ? this.hi.shift() : this.lo.shift();
+        if (!job || job.cancelled) continue;
+        job.started = true;
+        this.active++;
+        this.stats.started++;
+        this.run(job);
+      }
+    },
+    async run(job) {
+      const s = job.spec;
+      const maxAttempts = Math.max(1, Math.min(6, Number(s.maxAttempts) || 5));
+      const refreshAt = Math.min(Number(s.refreshAt != null ? s.refreshAt : 3), maxAttempts - 1);
+      const delays = (s.delays && s.delays.length) ? s.delays : [300, 800, 1500, 2600];
+      let urls = (s.urls || []).filter(Boolean).slice();
+      let cursor = 0, refreshed = false, lastErr = null;
+      try {
+        for (let a = 0; a < maxAttempts; a++) {
+          if (job.cancelled) break;
+          if (a > 0) {
+            this.stats.retried++;
+            if (s.onRetry) { try { s.onRetry(a); } catch (_) {} }
+            const d = delays[Math.min(a - 1, delays.length - 1)];
+            await sleep(d + Math.floor(Math.random() * 100));
+            if (job.cancelled) break;
+          }
+          if (s.refresh && a === refreshAt && !refreshed) {
+            refreshed = true;
+            try {
+              const link2 = await s.refresh();
+              if (job.cancelled) break;
+              if (link2) { urls = (s.urlsFor ? s.urlsFor(link2) : [link2]).filter(Boolean); cursor = 0; }
+            } catch (e) { if (e instanceof AuthError && s.onAuth) s.onAuth(); }
+          }
+          let url = '';
+          if (s.fallback && a === maxAttempts - 1) { url = s.fallback; if (url) this.stats.fallbacks++; }
+          if (!url && urls.length) { url = urls[Math.min(cursor, urls.length - 1)]; if (cursor < urls.length) cursor++; }
+          if (!url) { lastErr = new Error('no_thumb_url'); continue; }
+          job.attempts = a + 1;
+          if (s.onAttempt) { try { s.onAttempt(a, url, refreshed); } catch (_) {} }
+          const ok = await this.tryLoad(job, url, Number(s.timeout) || 15000, s.decode !== false);
+          if (job.cancelled) break;
+          if (ok) {
+            this.stats.ok++;
+            if (this.byImg) this.byImg.delete(job.img);
+            this.jobSet.delete(job);
+            if (job._res) job._res({ url: url, attempts: a + 1, refreshed: refreshed });
+            return;
+          }
+          lastErr = new Error('img_load_failed');
+        }
+        if (job.cancelled) { if (job._res) job._res({ cancelled: true }); return; }
+        this.stats.failed++;
+        this.noteFailure();
+        if (this.byImg) this.byImg.delete(job.img);
+        this.jobSet.delete(job);
+        if (job._rej) job._rej(lastErr || new Error('img_load_failed'));
+      } catch (e) {
+        if (this.byImg) this.byImg.delete(job.img);
+        this.jobSet.delete(job);
+        if (job._rej) job._rej(e);
+      } finally {
+        this.active = Math.max(0, this.active - 1);
+        this.pump();
+      }
+    },
+    noteFailure() {
+      const now = Date.now();
+      this.recentFails.push(now);
+      this.recentFails = this.recentFails.filter((t) => now - t < 5000);
+      // several images failing at once usually means rate limiting (HTTP 429) — pause new starts briefly
+      if (this.recentFails.length >= 4) { this.throttleUntil = Date.now() + 1400; this.recentFails.length = 0; }
+    },
+    tryLoad(job, url, timeoutMs, decode) {
+      const img = job.img;
+      return new Promise((resolve) => {
+        let settled = false, timer = 0;
+        const done = (ok) => {
+          if (settled) return;
+          settled = true; clearTimeout(timer);
+          img.onload = null; img.onerror = null; job._abort = null;
+          resolve(ok);
+        };
+        job._abort = () => {
+          if (settled) return;
+          try { img.onload = null; img.onerror = null; if (!img.isConnected) img.removeAttribute('src'); } catch (_) {}
+          done(false);
+        };
+        img.onload = () => {
+          if (settled) return;
+          if (decode && typeof img.decode === 'function') {
+            // wait (briefly) for the decode so the fade-in reveals a fully painted frame — no half-drawn thumbnails
+            Promise.race([img.decode().catch(() => {}), sleep(1400)]).then(() => done(true));
+          } else done(true);
+        };
+        img.onerror = () => done(false);
+        timer = setTimeout(() => {
+          try { img.onload = null; img.onerror = null; img.removeAttribute('src'); } catch (_) {}
+          done(false);
+        }, timeoutMs);
+        try { img.src = url; } catch (_) { done(false); }
+      });
+    },
+  };
+  // Probe a thumbnail URL without touching a visible element (hero covers, lightbox previews, neighbours).
+  function probeThumbUrl(link, fid, parent, w, opt) {
+    opt = opt || {};
+    const img = new Image();
+    const spec = {
+      priority: opt.priority || 'lo', decode: false, maxAttempts: opt.maxAttempts || 3, refreshAt: opt.refreshAt != null ? opt.refreshAt : 1,
+      timeout: opt.timeout || 15000, urls: thumbUrlCandidates(link, { w: w }),
+      urlsFor: (l) => thumbUrlCandidates(l, { w: w }),
+      fallback: opt.fallback === false ? '' : driveThumbFallback(fid, w),
+      refresh: (fid && opt.refresh !== false) ? () => Thumb.get(fid, parent, true) : null,
+      onAuth: () => onAuthLost(),
+    };
+    return ImgLoader.load(img, spec).then((r) => (r && !r.cancelled ? r.url : '')).catch(() => '');
   }
 
   /* ───────────────────────────── item model ───────────────────────────── */
@@ -2004,13 +2325,12 @@
     bg.dataset.fid = coverId;
     bg.classList.remove('loaded');
     Thumb.get(coverId, coverP).then((u) => {
-      if (seq !== heroSeq) return;
-      if (!u) return;
-      const url = sizedThumb(u, 1080);
-      const probe = new Image();
-      probe.onload = () => { if (seq !== heroSeq || bg.dataset.fid !== coverId) return; bg.src = url; bg.classList.add('loaded'); };
-      probe.onerror = () => { Thumb.get(coverId, coverP, true).then((u2) => { if (seq !== heroSeq || !u2) return; bg.src = sizedThumb(u2, 1080); bg.classList.add('loaded'); }).catch(() => {}); };
-      probe.src = url;
+      if (seq !== heroSeq || !u) return;
+      return probeThumbUrl(u, coverId, coverP, 1080, { priority: 'hi', maxAttempts: 3 }).then((url) => {
+        if (seq !== heroSeq || bg.dataset.fid !== coverId) return;
+        if (!url) return;
+        bg.src = url; bg.classList.add('loaded');
+      });
     }).catch((e) => { if (e instanceof AuthError) onAuthLost(); });
   }
 
@@ -2698,13 +3018,16 @@
   const tileIO = ('IntersectionObserver' in window)
     ? new IntersectionObserver((entries) => {
         for (const e of entries) {
-          if (e.isIntersecting) {
-            const img = e.target;
-            tileIO.unobserve(img);
-            if (img._it) paintTileImage(img, img._it);
+          if (!e.isIntersecting) continue;
+          const img = e.target;
+          tileIO.unobserve(img);
+          if (img._it) {
+            const t = img.closest ? img.closest('.tile') : null;
+            if (t) t.classList.add('want');
+            paintTileImage(img, img._it);
           }
         }
-      }, { rootMargin: '700px 0px' })
+      }, { rootMargin: '900px 0px' }) // v1.9.1: start fetching the next screen before it scrolls in
     : null;
 
   // v1.6: pause the looping Ken-Burns animation of scrolled-out motion tiles (less GPU/battery, smoother scroll)
@@ -2744,7 +3067,7 @@
   // unobserving used to keep every old tile/img alive in the observers (real memory leak on re-renders)
   function clearGridNodes(grid) {
     if (!grid) return;
-    if (tileIO) qsa('img', grid).forEach((im) => { try { tileIO.unobserve(im); } catch (_) {} });
+    qsa('img', grid).forEach((im) => { if (tileIO) { try { tileIO.unobserve(im); } catch (_) {} } try { ImgLoader.cancel(im); } catch (_) {} });
     if (motionIO) qsa('.tile', grid).forEach((t) => { try { motionIO.unobserve(t); } catch (_) {} });
     grid.textContent = '';
   }
@@ -2757,29 +3080,79 @@
     const b = $('gridRetry');
     if (b) b.onclick = () => { state.contextKey = ''; ensureContext(); };
   }
-  function renderGridEmptyLoading(msg) { renderGridMessage('<div class="spinner" style="margin:0 auto 12px"></div>' + escapeHtml(msg || '불러오는 중…')); }
+  // v1.9.1: a calm skeleton wall (matches the real grid's columns/aspect) + one compact progress line instead of a
+  // lone spinner on an empty page — the grid never jumps when the first row of real tiles replaces it.
+  function renderGridEmptyLoading(msg) {
+    const grid = $('grid');
+    if (!grid) return;
+    if (gridSentinel) { try { gridSentinel.disconnect(); } catch (_) {} gridSentinel = null; }
+    clearGridNodes(grid);
+    grid.className = 'grid' + (state.cols === 4 ? ' cols-4' : state.cols === 5 ? ' cols-5' : '') + (state.square ? ' square' : '');
+    const note = document.createElement('div');
+    note.className = 'grid-loading-note';
+    const sp = document.createElement('span'); sp.className = 'spinner sm'; sp.setAttribute('aria-hidden', 'true');
+    const tx = document.createElement('span'); tx.className = 'gl-text'; tx.textContent = msg || '불러오는 중…';
+    note.appendChild(sp); note.appendChild(tx);
+    grid.appendChild(note);
+    const n = state.cols === 5 ? 15 : state.cols === 4 ? 12 : 9;
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement('div');
+      s.className = 'tile skel'; s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--i', String(i));
+      grid.appendChild(s);
+    }
+  }
+
+  function tileLoadPriority(img) {
+    try {
+      const r = img.getBoundingClientRect();
+      if (r.bottom > -120 && r.top < (window.innerHeight || 800) + 140) return 'hi';
+    } catch (_) {}
+    return 'lo';
+  }
 
   function paintTileImage(img, it) {
     const tile = img.closest('.tile');
+    if (!tile || !img.isConnected || img._paintPending) return;
     const fail = () => {
       if (!tile) return;
+      tile.classList.remove('want', 'retrying');
       tile.classList.add('err', 'loaded');
-      if (!tile.querySelector('.tile-err')) { const d = document.createElement('div'); d.className = 'tile-err'; d.textContent = '불러오기 대기'; tile.appendChild(d); }
+      if (!tile.querySelector('.tile-err')) { const d = document.createElement('div'); d.className = 'tile-err'; d.textContent = '불러오지 못함'; tile.appendChild(d); }
     };
     const apply = (u) => {
+      img._paintPending = false;
       if (!u || !img.isConnected) { fail(); return; }
-      img.onload = () => { if (tile) tile.classList.add('loaded'); };
-      img.onerror = () => {
-        if (img.dataset.retried === '1') { fail(); return; }
-        img.dataset.retried = '1';
-        Thumb.get(it.id, it.parent, true).then((u2) => { if (u2) img.src = sizedThumb(u2, 360); else fail(); }).catch((e) => { if (e instanceof AuthError) onAuthLost(); fail(); });
+      const box = tileThumbBox(tile);
+      const priority = tileLoadPriority(img);
+      const build = (link) => thumbUrlCandidates(link, { w: box.w, h: box.h });
+      const seen = Thumb.wasLoaded(it.id, u);
+      if (seen) tile.classList.add('quick'); // already painted this session → reuse the browser cache with no flash
+      const spec = {
+        priority: priority, decode: priority === 'hi' && !seen, maxAttempts: 5, refreshAt: 3, timeout: 15000,
+        urls: build(u), urlsFor: build,
+        fallback: driveThumbFallback(it.id, box.w),
+        refresh: () => Thumb.get(it.id, it.parent, true),
+        onAuth: () => onAuthLost(),
+        onRetry: () => { tile.classList.add('retrying'); },
+        onAttempt: (a, url, refreshed) => { img.dataset.attempt = String(a + 1); if (refreshed) img.dataset.refreshed = '1'; },
       };
-      img.src = sizedThumb(u, 360);
-      if (img.complete && img.naturalWidth > 0 && tile) tile.classList.add('loaded');
+      ImgLoader.load(img, spec).then((res) => {
+        if (!res || res.cancelled || !img.isConnected) return;
+        tile.classList.remove('want', 'retrying', 'err');
+        const e = tile.querySelector('.tile-err'); if (e) e.remove();
+        tile.classList.add('loaded');
+        img.dataset.loadedUrl = res.url;
+        img.dataset.attempts = String(res.attempts || 1);
+        Thumb.noteLoaded(it.id, u);
+      }).catch(() => { if (img.isConnected) fail(); });
     };
+    img._paintPending = true;
     const cached = Thumb.url(it.id);
     if (cached) { apply(cached); return; }
-    Thumb.get(it.id, it.parent).then((u) => apply(u)).catch((e) => { if (e instanceof AuthError) onAuthLost(); fail(); });
+    Thumb.get(it.id, it.parent).then((u) => {
+      if (!img.isConnected) { img._paintPending = false; return; }
+      apply(u);
+    }).catch((e) => { img._paintPending = false; if (e instanceof AuthError) onAuthLost(); fail(); });
   }
 
   // v1.7: actionable empty state — explains why it is empty and offers the one-tap fix
@@ -3362,11 +3735,11 @@
     const seq = ++homeHeroSeq;
     Thumb.get(fid, parent).then((u) => {
       if (seq !== homeHeroSeq || !u) return;
-      const url = sizedThumb(u, 900);
-      const probe = new Image();
-      probe.onload = () => { if (seq !== homeHeroSeq || bg.dataset.fid !== fid) return; bg.src = url; bg.classList.add('loaded'); };
-      probe.onerror = () => { bg.classList.remove('loaded'); };
-      probe.src = url;
+      return probeThumbUrl(u, fid, parent, 1200, { priority: 'hi', maxAttempts: 3 }).then((url) => {
+        if (seq !== homeHeroSeq || bg.dataset.fid !== fid) return;
+        if (!url) { bg.classList.remove('loaded'); return; }
+        bg.src = url; bg.classList.add('loaded');
+      });
     }).catch((e) => { if (e instanceof AuthError) onAuthLost(); });
   }
 
@@ -3700,7 +4073,7 @@
       b.appendChild(meta);
       b.onclick = () => openMade({ ver: MADE_VER_OF_KEY[c.k] || '' });
       mg.appendChild(b);
-      paintCardImage(img, c.cover, c.coverP);
+      paintCardImage(img, c.cover, c.coverP, 16 / 11);
     });
 
     const cg = $('collectionGrid');
@@ -3734,21 +4107,31 @@
         scrollToTop(); restoreScrollFor(viewScrollKey());
       };
       cg.appendChild(b);
-      paintCardImage(img, c.cover, c.coverP);
+      paintCardImage(img, c.cover, c.coverP, 16 / 11);
     });
   }
 
-  function paintCardImage(img, fid, parent) {
-    if (!fid) return;
-    Thumb.get(fid, parent).then((u) => {
-      if (!u || !img.isConnected) return;
-      img.onload = () => img.classList.add('loaded');
-      img.onerror = () => {
-        Thumb.get(fid, parent, true).then((u2) => { if (u2 && img.isConnected) img.src = sizedThumb(u2, 720); }).catch(() => {});
+  function paintCardImage(img, fid, parent, aspect) {
+    if (!fid || !img) return;
+    const build = (link) => { const box = coverThumbBox(img, aspect); return thumbUrlCandidates(link, { w: box.w, h: box.h }); };
+    const run = (link) => {
+      if (!link || !img.isConnected) return;
+      const box = coverThumbBox(img, aspect);
+      const spec = {
+        priority: 'hi', decode: true, maxAttempts: 5, refreshAt: 3, timeout: 15000,
+        urls: thumbUrlCandidates(link, { w: box.w, h: box.h }), urlsFor: build,
+        fallback: driveThumbFallback(fid, box.w),
+        refresh: () => Thumb.get(fid, parent, true),
+        onAuth: () => onAuthLost(),
+        onAttempt: (a, url, refreshed) => { img.dataset.attempt = String(a + 1); if (refreshed) img.dataset.refreshed = '1'; },
       };
-      img.src = sizedThumb(u, 720);
-      if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
-    }).catch((e) => { if (e instanceof AuthError) onAuthLost(); });
+      ImgLoader.load(img, spec).then((res) => {
+        if (!res || res.cancelled || !img.isConnected) return;
+        img.classList.add('loaded');
+        Thumb.noteLoaded(fid, link);
+      }).catch(() => {});
+    };
+    Thumb.get(fid, parent).then((u) => { if (u && img.isConnected) run(u); }).catch((e) => { if (e instanceof AuthError) onAuthLost(); });
   }
 
   /* ───────────────────────────── search ───────────────────────────── */
@@ -4196,10 +4579,10 @@
     state.ctxItem = it; state.ctxIdx = idx;
     const th = $('ctxThumb');
     const cached = Thumb.url(it.id);
-    if (cached) { th.src = sizedThumb(cached, 240); }
+    if (cached) { th.src = thumbCropUrl(cached, 240, 300, 'p'); }
     else {
       th.removeAttribute('src');
-      Thumb.get(it.id, it.parent).then((u) => { if (u && state.ctxItem === it) th.src = sizedThumb(u, 240); }).catch(() => {});
+      Thumb.get(it.id, it.parent).then((u) => { if (u && state.ctxItem === it) th.src = thumbCropUrl(u, 240, 300, 'p'); }).catch(() => {});
     }
     $('ctxName').textContent = it.name || '';
     $('ctxSub').textContent = `${it.grp || ''} · ${it.mem || ''} · ${it.kind || ''}${isMadeItem(it) ? ' · 🎬 직접제작' : ''}${it.size ? ' · ' + fmtSize(it.size) : ''}`;
@@ -4296,6 +4679,13 @@
     return img;
   }
 
+  function hideLbPreview(now) {
+    const p = $('lbImgPreview');
+    if (!p) return;
+    p.classList.remove('shown');
+    if (now) { p.hidden = true; try { p.removeAttribute('src'); } catch (_) {} }
+  }
+
   function cleanupMedia() {
     if (lbAbort) { try { lbAbort.abort(); } catch (_) {} lbAbort = null; }
     if (lbBlobUrl) { try { URL.revokeObjectURL(lbBlobUrl); } catch (_) {} lbBlobUrl = ''; }
@@ -4304,7 +4694,11 @@
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
     v.hidden = true; v.removeAttribute('poster');
     const img = $('lbImg');
-    img.classList.remove('zoomed', 'slideshow', 'shown');
+    try { ImgLoader.cancel(img); } catch (_) {}
+    const pv = $('lbImgPreview');
+    if (pv) { try { ImgLoader.cancel(pv); } catch (_) {} }
+    hideLbPreview(true);
+    img.classList.remove('zoomed', 'slideshow', 'shown', 'quick');
     img.style.transform = ''; img.style.transition = '';
     img.hidden = false;
     $('lbLoading').hidden = true;
@@ -4376,7 +4770,13 @@
   async function thumbURLFor(it, size) {
     let u = Thumb.url(it.id);
     if (!u) u = await Thumb.get(it.id, it.parent);
-    return u ? sizedThumb(u, size) : '';
+    return u ? thumbFitUrl(u, size) : '';
+  }
+  // v1.9.1: lightbox neighbour warm-up — ±1 full-size hi-res, ±2 cheap 480px previews; tracked so they stop on close
+  let lbWarmImgs = [], lbWarmKeys = new Map();
+  function clearLbWarm() {
+    for (let i = 0; i < lbWarmImgs.length; i++) { try { ImgLoader.cancel(lbWarmImgs[i]); } catch (_) {} }
+    lbWarmImgs = []; lbWarmKeys.clear();
   }
 
   function showFallback(it, msg, retryFn, driveLabel) {
@@ -4471,61 +4871,110 @@
     prefetchNeighbors(state.lbIdx);
   }
 
-  // v1.6: actually warm the browser cache for the next/prev photo slides. Previously the uncached branch only
-  // resolved the Drive thumbnail URL and never loaded the image, so the spinner still showed on first view.
+  // v1.6/v1.9.1: warm the next/prev slides — ±1 at full hi-res, ±2 at the cheap 480px preview (same URL the visible
+  // preview uses), so a swipe paints immediately and the sharp image fades in right after.
   function prefetchNeighbors(idx) {
-    const size = state.hd ? 2048 : 1600;
-    for (const d of [1, -1, 2]) {
-      const j = idx + d;
+    const hiSize = state.hd ? 2048 : 1600;
+    const plan = [{ d: -1, w: hiSize }, { d: 1, w: hiSize }, { d: -2, w: 480 }, { d: 2, w: 480 }];
+    for (const p of plan) {
+      const j = idx + p.d;
       if (j < 0 || j >= state.list.length) continue;
       const n = state.list[j];
       if (!n) continue;
+      const isPhoto = mediaType(n) === 'photo';
+      const w = isPhoto ? p.w : 480; // anim / video: poster-size preview only (the original blob is too heavy)
+      const key = n.id + '@' + w;
+      const last = lbWarmKeys.get(key);
+      if (last && Date.now() - last < 90000) continue;
       const warm = (u) => {
         if (!u) return;
         if (!$('lightbox').classList.contains('open')) return;
         if (Math.abs(state.lbIdx - j) > 4) return;
-        try { const p = new Image(); p.src = sizedThumb(u, size); } catch (_) {}
+        if (lbWarmKeys.get(key) && Date.now() - lbWarmKeys.get(key) < 90000) return;
+        lbWarmKeys.set(key, Date.now());
+        const im = new Image();
+        lbWarmImgs.push(im);
+        if (lbWarmImgs.length > 24) lbWarmImgs.shift();
+        ImgLoader.load(im, {
+          priority: 'lo', decode: false, maxAttempts: 1, timeout: 20000,
+          urls: thumbUrlCandidates(u, { w: w }), fallback: '', refresh: null,
+        }).catch(() => {});
       };
-      if (mediaType(n) === 'photo') {
-        const cached = Thumb.url(n.id);
-        if (cached) warm(cached);
-        else Thumb.get(n.id, n.parent).then(warm).catch(() => {});
-      } else {
-        // anim / video: poster URL only (the original blob is too heavy to prefetch)
-        Thumb.get(n.id, n.parent).catch(() => {});
-      }
+      const cached = Thumb.url(n.id);
+      if (cached) warm(cached);
+      else Thumb.get(n.id, n.parent).then(warm).catch(() => {});
     }
   }
 
+  // v1.9.1: instant preview → hi-res crossfade. The lightbox used to show only a spinner until the 1600/2048
+  // thumbnail arrived; now a 480px full-frame preview paints first (usually <200ms) and the sharp image fades in on top.
+  const LB_PREVIEW_W = 480;
   async function showPhoto(it, seq) {
-    const size = state.hd ? 2048 : 1600;
+    const hiSize = state.hd ? 2048 : 1600;
     $('lbLoading').hidden = false;
     $('lbLoadTxt').textContent = state.hd ? 'HD 2048 불러오는 중…' : '불러오는 중…';
-    let url = '';
-    try { url = await thumbURLFor(it, size); } catch (e) { if (e instanceof AuthError) onAuthLost(); }
+    let link = '';
+    try { link = Thumb.url(it.id) || await Thumb.get(it.id, it.parent); } catch (e) { if (e instanceof AuthError) onAuthLost(); }
     if (seq !== slideSeq) return;
-    if (!url) {
+    if (!link) {
       $('lbLoading').hidden = true;
       showFallback(it, '썸네일 주소를 찾지 못했어요. 원본을 불러오거나 드라이브에서 열어 주세요.', () => showOriginalImage(it, seq));
       return;
     }
-    const probe = new Image();
-    probe.onload = () => {
-      if (seq !== slideSeq) return;
+    const img = $('lbImg');
+    const pv = $('lbImgPreview');
+    let previewOk = false;
+    if (pv) {
+      pv.hidden = false;
+      const specPv = {
+        priority: 'hi', urgent: true, decode: true, maxAttempts: 3, refreshAt: 2, timeout: 10000,
+        urls: thumbUrlCandidates(link, { w: LB_PREVIEW_W }),
+        urlsFor: (l) => thumbUrlCandidates(l, { w: LB_PREVIEW_W }),
+        fallback: driveThumbFallback(it.id, LB_PREVIEW_W),
+        refresh: () => Thumb.get(it.id, it.parent, true),
+        onAuth: () => onAuthLost(),
+      };
+      ImgLoader.load(pv, specPv).then((res) => {
+        if (!res || res.cancelled || seq !== slideSeq) return;
+        previewOk = true;
+        if (img.classList.contains('shown')) { hideLbPreview(true); return; }
+        pv.classList.add('shown');
+        $('lbLoading').hidden = true;
+      }).catch(() => {});
+    }
+    const specHi = {
+      priority: 'hi', urgent: true, decode: true, maxAttempts: 5, refreshAt: 3, timeout: 20000,
+      urls: thumbUrlCandidates(link, { w: hiSize }),
+      urlsFor: (l) => thumbUrlCandidates(l, { w: hiSize }),
+      fallback: driveThumbFallback(it.id, hiSize),
+      refresh: () => Thumb.get(it.id, it.parent, true),
+      onAuth: () => onAuthLost(),
+      onAttempt: (a, url, refreshed) => { img.dataset.attempt = String(a + 1); if (refreshed) img.dataset.refreshed = '1'; },
+      onRetry: () => { if (seq === slideSeq && !previewOk && $('lbLoading').hidden) { $('lbLoading').hidden = false; $('lbLoadTxt').textContent = '고화질 준비 중…'; } },
+    };
+    try {
+      const res = await ImgLoader.load(img, specHi);
+      if (seq !== slideSeq || !res || res.cancelled) return;
       $('lbLoading').hidden = true;
-      const img = $('lbImg');
+      $('lbFallback').hidden = true;
       img.hidden = false;
-      img.src = url;
+      img.dataset.attempts = String(res.attempts || 1);
       img.classList.add('shown');
-    };
-    probe.onerror = async () => {
+      Thumb.noteLoaded(it.id, link);
+      // fade the preview layer out underneath once the sharp image is on top
+      setTimeout(() => {
+        if (seq !== slideSeq) return;
+        const p = $('lbImgPreview');
+        if (!p) return;
+        p.classList.remove('shown');
+        setTimeout(() => { if (p && !p.classList.contains('shown')) p.hidden = true; }, 340);
+      }, 80);
+    } catch (e) {
       if (seq !== slideSeq) return;
-      try { const u2 = await Thumb.get(it.id, it.parent, true); if (u2 && seq === slideSeq) { const ur2 = sizedThumb(u2, size); const p2 = new Image(); p2.onload = () => { if (seq !== slideSeq) return; $('lbLoading').hidden = true; const im = $('lbImg'); im.hidden = false; im.src = ur2; im.classList.add('shown'); }; p2.onerror = () => { $('lbLoading').hidden = true; showFallback(it, '사진을 불러오지 못했어요.', () => showOriginalImage(it, seq)); }; p2.src = ur2; return; } } catch (e) {}
-      if (seq !== slideSeq) return;
+      if (e instanceof AuthError) onAuthLost();
       $('lbLoading').hidden = true;
-      showFallback(it, '사진을 불러오지 못했어요. 원본을 불러오거나 드라이브에서 열어 주세요.', () => showOriginalImage(it, seq));
-    };
-    probe.src = url;
+      showFallback(it, previewOk ? '고화질 사진을 불러오지 못했어요. 미리보기만 표시 중이에요.' : '사진을 불러오지 못했어요. 원본을 불러오거나 드라이브에서 열어 주세요.', () => showOriginalImage(it, seq));
+    }
   }
 
   async function showOriginalImage(it, seq) {
@@ -4542,6 +4991,7 @@
       if (lbBlobUrl) { try { URL.revokeObjectURL(lbBlobUrl); } catch (_) {} }
       lbBlobUrl = URL.createObjectURL(blob);
       $('lbLoading').hidden = true;
+      hideLbPreview(true);
       const img = $('lbImg');
       img.hidden = false;
       img.src = lbBlobUrl;
@@ -4556,6 +5006,7 @@
   }
 
   async function showAnim(it, seq) {
+    hideLbPreview(true);
     // poster first, then stream the real animated original as a Blob URL
     $('lbLoading').hidden = false;
     $('lbLoadTxt').textContent = '움짤 준비 중…';
@@ -4604,6 +5055,7 @@
   }
 
   async function showVideoSlide(it, seq) {
+    hideLbPreview(true);
     const v = $('lbVideo');
     v.hidden = false;
     $('lbImg').hidden = true;
@@ -4653,6 +5105,7 @@
   function closeLightbox(restoreScroll) {
     stopSlideshow();
     slideSeq++;
+    clearLbWarm();
     cleanupMedia();
     setLightboxLock(false);
     $('lightbox').classList.remove('open');
@@ -5644,5 +6097,9 @@
     Tags, renderTagRow, openTagSheet, renderTagSheetOptions, renderLightboxTags, jumpToTagMember, onTagsReady, tagViewContext,
     tagFilterActive, includeGroupActive, groupTagMemberCounts, scheduleTagsLoad, isRealMemberName,
     // v1.9 additions
-    openScopeMenu, syncDeckMore, syncSearchClear };
+    openScopeMenu, syncDeckMore, syncSearchClear,
+    // v1.9.1 additions — thumbnail URLs, bounded image loader, preview layer
+    ImgLoader, thumbBase, thumbWith, thumbFitUrl, thumbCropUrl, thumbUrlCandidates, driveThumbFallback, thumbDpr, quantizeThumbPx,
+    tileThumbBox, coverThumbBox, probeThumbUrl, paintTileImage, paintCardImage, renderGridEmptyLoading, prefetchNeighbors, showPhoto,
+    LB_PREVIEW_W, clearLbWarm };
 })();

@@ -1,5 +1,5 @@
 /*!
- * 모카 갤러리 PWA (Mocha Gallery PWA) v1.8.0
+ * 모카 갤러리 PWA (Mocha Gallery PWA) v1.9.0
  * - Zero personal data in the app shell: the private index lives in Google Drive (`모카/앱인덱스`)
  *   and is read only with the user's own OAuth token (scope: drive.readonly; optional drive.file
  *   only when the user taps the Drive hearts backup).
@@ -32,6 +32,13 @@
  *   + memory; any failure leaves the gallery untouched. UI: ① member view '단체 사진 포함' toggle adds the group's
  *   단체 photos tagged with that member (separate count badge), ② 단체 view / group view multi-select '▾ 멤버 태그'
  *   picker (✓ checks, 모두 포함 AND / 하나라도 OR), ③ lightbox member tag chips (얼굴 수 + names) that jump to that member's view.
+ * - v1.9.0: design · UI · legibility overhaul (Samsung Gallery × Apple Photos) — semantic CSS tokens with a full
+ *   light theme (prefers-color-scheme) beside the OLED dark one; WCAG-AA contrast (≥4.5:1) for body, captions and
+ *   counts; compact topbar (44px icon targets) + low cover hero; secondary filters (출처·버전·빠른) fold into one
+ *   '필터 더보기 ▾' row on mobile (expanded on desktop); duplicated section title removed (count merged into hero);
+ *   quiet photo tiles (hover-only source + save on desktop, kind/heart badges only); 정리된 lightbox (solid black,
+ *   one meta line, 44px member tag chips); 단체 사진 포함 switch + ✓ tag sheet with live result count; 3-col uniform
+ *   home quick cards + slim random banner; consistent radius/spacing/stroke tokens; 320px dock never clips.
  */
 (function () {
   'use strict';
@@ -142,7 +149,7 @@
     return fmtSize(b);
   }
 
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.9.0';
   const DRIVE_API = 'https://www.googleapis.com/drive/v3';
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   // v1.5: additional scope requested ONLY when the user taps '드라이브에 하트 백업' (create/update favs_backup.json)
@@ -1399,7 +1406,10 @@
 
   function initUIFromManifest() {
     const m = Index.manifest;
-    $('totalSub').textContent = `수집 ${fmtNum(archiveTotal())} · 제작 ${fmtNum(madeTotal())} · ${(archiveBytes() / 1e9).toFixed(1)}GB`;
+    const subEl = $('totalSub');
+    const narrow = window.matchMedia && window.matchMedia('(max-width: 359px)').matches;
+    subEl.textContent = narrow ? (`수집 ${fmtNum(archiveTotal())} · ${(archiveBytes() / 1e9).toFixed(1)}GB`) : (`수집 ${fmtNum(archiveTotal())} · 제작 ${fmtNum(madeTotal())}`);
+    subEl.title = `수집 ${fmtNum(archiveTotal())} · 직접제작 ${fmtNum(madeTotal())} · ${(archiveBytes() / 1e9).toFixed(1)}GB`;
     // v1.4: do NOT restore lastView and do NOT auto-open featured[0]/groups[0].
     // The Home screen is the entry point and library context starts empty until the user picks a group/chip.
     state.initialized = true;
@@ -1873,11 +1883,11 @@
   function updateTitle() {
     const el = $('sectionTitle');
     let title = '';
-    if (state.random.active) title = '🎲 랜덤 감상 · ' + (state.random.label || '전체');
+    if (state.random.active) title = '랜덤 감상 · ' + (state.random.label || '전체');
     else if (state.tab === 'favs') title = state.searchMode ? '“' + state.q + '” 하트 검색' : '하트 보관함';
-    else if (state.searchMode) title = '“' + state.q + '” 검색' + (state.scope === 'made' ? ' · 🎬 직접제작' : '');
+    else if (state.searchMode) title = '“' + state.q + '” 검색' + (state.scope === 'made' ? ' · 직접제작' : '');
     else if (state.scope === 'made') {
-      const parts = ['🎬 직접제작 쇼츠'];
+      const parts = ['직접제작 쇼츠'];
       if (state.grp && state.mem) parts.push(state.grp + ' · ' + state.mem);
       else if (state.grp) parts.push(state.grp);
       title = parts.join(' · ');
@@ -1912,6 +1922,13 @@
       ex.textContent = ' (단체 포함 +' + fmtNum(state.tagExtra) + ')';
       scEl.appendChild(ex);
     }
+    // v1.9: while the hero cover card is showing it already carries the title + count, so the repeated
+    // section header row is hidden (it stays for hearts / search views where the hero is hidden).
+    const heroOn = !(state.tab === 'favs' || state.searchMode);
+    const meta = $('sectionMeta');
+    if (meta) meta.classList.toggle('hidden', heroOn);
+    const tagDone = $('tagSheetDone');
+    if (tagDone) tagDone.textContent = (state.tagMembers && state.tagMembers.length) ? ('완료 · ' + fmtNum(state.total) + '장') : '완료';
     updateHero();
     renderTagRow();
     renderActiveFilters();
@@ -1942,15 +1959,15 @@
     let title = '전체 보관함';
     const isMadeScope = state.scope === 'made';
     if (state.random.active) {
-      title = '🎲 랜덤 감상';
+      title = '랜덤 감상';
       $('heroTitle').textContent = title;
-      $('heroSub').textContent = fmtNum(state.total) + ' items · ' + (state.random.label || '전체');
-      $('heroTitle').title = '🎲 랜덤 감상 · ' + (state.random.label || '전체');
+      $('heroSub').textContent = fmtNum(state.total) + '개 · ' + (state.random.label || '전체');
+      $('heroTitle').title = '랜덤 감상 · ' + (state.random.label || '전체');
       paintHero((state.list[0] && state.list[0].id) || '', (state.list[0] && state.list[0].parent) || '');
       return;
     }
     else if (isMadeScope) {
-      title = '🎬 직접제작 쇼츠';
+      title = '직접제작 쇼츠';
       if (state.grp && state.mem) title += ' · ' + state.grp + ' · ' + state.mem;
       else if (state.grp) title += ' · ' + state.grp;
       else if (state.ver) title += ' · ' + verLabelOf('', state.ver);
@@ -1960,7 +1977,7 @@
     else if (state.grp) title = state.grp;
     $('heroTitle').removeAttribute('title');
     $('heroTitle').textContent = title;
-    $('heroSub').textContent = fmtNum(state.total) + ' items · ' + (isMadeScope ? '직접제작 쇼츠' : '수집 아카이브');
+    $('heroSub').textContent = fmtNum(state.total) + '개 · ' + (isMadeScope ? '직접제작 쇼츠' : (state.tagExtra > 0 ? '단체 포함 +' + fmtNum(state.tagExtra) : '수집 아카이브'));
     const pinned = getHeroPin();
     const feat = state.mem ? (m.featured || []).find((f) => f.g === state.grp && (f.m || '') === state.mem) : null;
     const grpObj = state.grp ? m.groups.find((g) => g.g === state.grp) : null;
@@ -2024,18 +2041,19 @@
     } catch (_) {}
   }
 
-  /* v1.6: 구분 switch — 수집 아카이브 ↔ 🎬 직접제작 쇼츠 */
+  /* v1.6: 구분 switch — 수집 아카이브 ↔ 직접제작 쇼츠 (v1.9: a ▾ menu button — no cycling, shows the current scope) */
   function renderScopeRow() {
-    const seg = $('scopeSeg'); if (!seg) return;
-    const ab = seg.querySelector('[data-scope="archive"]'), mb = seg.querySelector('[data-scope="made"]');
-    if (ab) {
-      ab.classList.toggle('active', state.scope !== 'made');
-      ab.innerHTML = '<span class="sc-nm">수집 아카이브</span><span class="sc-cnt mono-num">' + fmtNum(archiveTotal()) + '</span>';
-    }
-    if (mb) {
-      mb.classList.toggle('active', state.scope === 'made');
-      mb.innerHTML = '<span class="sc-nm">🎬 직접제작</span><span class="sc-cnt mono-num">' + fmtNum(madeTotal()) + '</span>';
-    }
+    const b = $('scopeBtn'); if (!b) return;
+    const made = state.scope === 'made';
+    b.innerHTML = '<span class="sc-nm">' + (made ? '직접제작 쇼츠' : '수집 아카이브') + '</span><span class="sc-cnt mono-num">' + fmtNum(made ? madeTotal() : archiveTotal()) + '</span><span class="sc-caret" aria-hidden="true">▾</span>';
+    b.classList.toggle('made', made);
+    b.title = made ? '보기 범위: 직접제작 쇼츠 — 눌러서 바꾸기' : '보기 범위: 수집 아카이브 — 눌러서 바꾸기';
+  }
+  function openScopeMenu() {
+    openMenuSheet('보기 범위', [
+      { key: 'archive', label: '수집 아카이브', sub: '수집한 사진 · 움짤 · 영상 ' + fmtNum(archiveTotal()) + '개', active: state.scope !== 'made', onPick: () => { switchScope('archive'); renderScopeRow(); } },
+      { key: 'made', label: '직접제작 쇼츠', sub: '직접 만든 쇼츠 ' + fmtNum(madeTotal()) + '개', active: state.scope === 'made', onPick: () => { switchScope('made'); renderScopeRow(); } },
+    ]);
   }
 
   function applyDeckScope() {
@@ -2353,7 +2371,7 @@
 
   /* ───────────────────────────── v1.7: smart presets + active filter chips ───────────────────────────── */
   function defaultKindForScope() { return state.scope === 'made' ? '' : '사진'; }
-  function timeRangeLabel(tr) { return tr === '24h' ? '24시간' : tr === '7d' ? '7일' : tr === '30d' ? '30일' : ''; }
+  function timeRangeLabel(tr) { return tr === '24h' ? '최근 1일' : tr === '7d' ? '최근 7일' : tr === '30d' ? '최근 30일' : ''; }
   function renderPresetStrip() {
     const strip = $('presetStrip'); if (!strip) return;
     strip.textContent = '';
@@ -2365,13 +2383,13 @@
       b.onclick = fn; strip.appendChild(b);
     };
     const favTab = state.tab === 'favs';
-    if (!favTab) mk('💛 내 하트만', state.onlyFavs, () => { state.onlyFavs = !state.onlyFavs; renderPresetStrip(); recompute(); }, '하트 담은 항목만 보기');
+    if (!favTab) mk('내 하트만', state.onlyFavs, () => { state.onlyFavs = !state.onlyFavs; renderPresetStrip(); recompute(); }, '하트 담은 항목만 보기');
     const tr = state.timeRange;
     const tgl = (k) => () => { state.timeRange = state.timeRange === k ? '' : k; renderPresetStrip(); recompute(); };
-    mk('🕒 24시간', tr === '24h', tgl('24h'), '오늘 올라온 항목만');
-    mk('📅 7일', tr === '7d', tgl('7d'), '최근 7일');
-    mk('🗓️ 30일', tr === '30d', tgl('30d'), '최근 30일');
-    mk('🖼️ 4K·고용량', state.bigOnly, () => { state.bigOnly = !state.bigOnly; renderPresetStrip(); recompute(); }, '원본 20MB 이상 또는 4K 표기 파일');
+    mk('최근 1일', tr === '24h', tgl('24h'), '오늘 올라온 항목만');
+    mk('최근 7일', tr === '7d', tgl('7d'), '최근 7일');
+    mk('최근 30일', tr === '30d', tgl('30d'), '최근 30일');
+    mk('4K·고용량', state.bigOnly, () => { state.bigOnly = !state.bigOnly; renderPresetStrip(); recompute(); }, '원본 20MB 이상 또는 4K 표기 파일');
     if (state.onlyFavs || state.timeRange || state.bigOnly) {
       mk('↺ 빠른 필터 해제', false, () => { state.onlyFavs = false; state.timeRange = ''; state.bigOnly = false; renderPresetStrip(); recompute(); }, '빠른 필터 모두 해제');
     }
@@ -2451,19 +2469,29 @@
       const avail = state.tagExtraAvail || 0;
       const on = !!state.includeGroup;
       if (avail > 0 || on) {
-        const b = mkChip((on ? '✓ 단체 사진 포함 · ' : '단체 사진 포함 · ') + fmtNum(avail), on,
-          () => { state.includeGroup = !state.includeGroup; state.incGrp = state.grp; renderTagRow(); recompute(); },
-          '‘' + mem + '’ 태그가 붙은 ‘' + state.grp + '’ 단체 사진도 함께 보기', 'incGroupToggle');
-        b.classList.add('tag-toggle');
+        // v1.9: iOS-style switch (44px tall) — label + separate count on the right, aria-checked for screen readers
+        const b = document.createElement('button'); b.type = 'button';
+        b.id = 'incGroupToggle'; b.className = 'tag-chip switch' + (on ? ' on' : '');
+        b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.setAttribute('aria-label', '단체 사진 포함 · ' + fmtNum(avail) + '장');
+        b.title = '‘' + mem + '’ 태그가 붙은 ‘' + state.grp + '’ 단체 사진도 함께 보기';
+        const trk = document.createElement('span'); trk.className = 'sw-track'; trk.setAttribute('aria-hidden', 'true');
+        const kn = document.createElement('span'); kn.className = 'sw-knob'; trk.appendChild(kn);
+        const lb = document.createElement('span'); lb.className = 'sw-label'; lb.textContent = '단체 사진 포함';
+        const ct = document.createElement('span'); ct.className = 'sw-count mono-num'; ct.textContent = '+' + fmtNum(avail);
+        b.appendChild(trk); b.appendChild(lb); b.appendChild(ct);
+        b.onclick = () => { state.includeGroup = !state.includeGroup; state.incGrp = state.grp; renderTagRow(); recompute(); };
+        tools.appendChild(b);
       } else {
-        addText('‘' + state.grp + '’ 단체 사진 중 ‘' + mem + '’ 태그가 붙은 사진이 없어요', 'tag-note');
+        addText('이 그룹 단체 사진에는 ‘' + mem + '’ 태그가 없어요', 'tag-note');
       }
       return;
     }
     // teamView: 단체 폴더 보기 or 그룹 전체 보기 — multi-select member tag filter
     const sel = state.tagMembers || [];
-    mkChip('▾ 멤버 태그' + (sel.length ? ' · ' + sel.slice(0, 2).join(', ') + (sel.length > 2 ? ' 외 ' + (sel.length - 2) : '') : ''),
+    const pick = mkChip('▾ 멤버 태그' + (sel.length ? ' · ' + sel.slice(0, 2).join(', ') + (sel.length > 2 ? ' 외 ' + (sel.length - 2) : '') : ''),
       sel.length > 0, openTagSheet, '단체 사진에서 인물이 태그된 멤버 고르기 (여러 명 선택 가능)', 'tagPickBtn');
+    pick.classList.add('pick-chip');
     if (sel.length) {
       const seg = document.createElement('div'); seg.className = 'tag-mode'; seg.id = 'tagModeRow'; seg.setAttribute('role', 'tablist');
       [['and', '모두 포함'], ['or', '하나라도']].forEach((p) => {
@@ -2476,7 +2504,8 @@
         seg.appendChild(b);
       });
       tools.appendChild(seg);
-      mkChip('✕ 해제', false, () => { state.tagMembers = []; renderTagRow(); syncTagSheetMode(); recompute(); }, '멤버 태그 필터 해제', 'tagClearBtn');
+      const clr = mkChip('✕ 해제', false, () => { state.tagMembers = []; renderTagRow(); syncTagSheetMode(); recompute(); }, '멤버 태그 필터 해제', 'tagClearBtn');
+      clr.classList.add('tag-clear');
     }
   }
   function tagSheetMembers() {
@@ -2537,7 +2566,7 @@
     if (Tags.available() && !Tags.ready) {
       if (Tags.error) { box.hidden = true; box.textContent = ''; return; }
       box.hidden = false; box.textContent = '';
-      const s = document.createElement('span'); s.className = 'lb-tags-loading'; s.textContent = '👥 인물 태그 불러오는 중…';
+      const s = document.createElement('span'); s.className = 'lb-tags-loading'; s.textContent = '인물 태그 불러오는 중…';
       box.appendChild(s); return;
     }
     const tg = (Tags.ready && Tags.get(it.id)) || null;
@@ -2545,7 +2574,7 @@
     const nf = Tags.faces(it.id) || 0;
     box.hidden = false; box.textContent = '';
     const head = document.createElement('span'); head.className = 'lb-tags-head';
-    head.textContent = nf > 0 ? ('👥 얼굴 ' + nf + '명') : ('👥 ' + tg.length + '명');
+    head.textContent = nf > 0 ? ('얼굴 ' + nf + '명') : (tg.length + '명');
     box.appendChild(head);
     for (let i = 0; i < tg.length; i++) {
       const name = tg[i];
@@ -2566,7 +2595,7 @@
     state.sameDay = '';
     state.includeGroup = false; state.tagMembers = []; state.tagMode = 'and';
     openGroup(grp, mem, '사진');
-    toast('👥 ' + mem + ' 멤버 보기로 이동했어요 · ' + grp, 2000);
+    toast(mem + ' 멤버 보기로 이동했어요 · ' + grp, 2000);
   }
   function scheduleTagsLoad() {
     if (!Tags.available()) return;
@@ -2592,28 +2621,40 @@
     } catch (_) {}
   }
 
+  // v1.9: the compact '필터 더보기 ▾' row summarises the folded secondary filters (출처·버전·빠른·v1)
+  function syncDeckMore() {
+    const btn = $('deckMoreBtn'), deck = $('filterDeck'), txt = $('deckMoreTxt');
+    if (!btn || !deck) return;
+    btn.setAttribute('aria-expanded', deck.classList.contains('more-open') ? 'true' : 'false');
+    if (!txt) return;
+    const parts = [];
+    if (state.src) parts.push('출처 #' + state.src);
+    if (state.ver) parts.push('버전 ' + (state.ver === 'solo' ? '단독' : state.ver));
+    if (state.onlyFavs) parts.push('하트만');
+    if (state.timeRange) parts.push(timeRangeLabel(state.timeRange));
+    if (state.bigOnly) parts.push('4K·고용량');
+    if (state.tab !== 'favs' && !state.hideV1) parts.push('v1 표시');
+    txt.textContent = parts.length ? ('필터 더보기 · ' + parts.join(' · ')) : '출처 · 빠른 필터 더보기';
+  }
   function renderActiveFilters() {
     const bar = $('activeFilters'); if (!bar) return;
     const chips = [];
     const add = (label, fn, title) => chips.push({ label, fn, title: title || '' });
     if (state.searchMode) add('검색: “' + state.q + '”', () => { exitSearchMode(true); $('searchWrap').classList.remove('open'); }, '검색 지우기');
     const favTab = state.tab === 'favs';
+    // v1.9: only filters whose active state is NOT already visible in the deck controls get a chip
+    // (group · member · 단체 사진 포함 · 멤버 태그 · 수집/직접제작 · 종류 are shown by their own active chips/segments).
     if (!favTab) {
-      if (state.scope === 'made') add('🎬 직접제작', () => switchScope('archive'), '수집 아카이브로 전환');
       if (state.col) { const c = currentCollection(); add('컬렉션: ' + (c ? c.label : state.col), () => { state.col = ''; state.grp = ''; state.contextKey = ''; goHome({ animate: false }); }, '컬렉션 해제'); }
-      if (state.grp) add('그룹: ' + state.grp, () => { saveScrollNow(); state.grp = ''; state.mem = ''; state.contextKey = ''; state.base = []; state.list = []; state.total = 0; renderGroupStrip(); renderMemberStrip(); updateTitle(); ensureContext(); }, '그룹 해제 (전체 보관함)');
-      if (state.mem) add('멤버: ' + state.mem, () => { state.mem = ''; renderMemberStrip(); renderGroupStrip(); ensureContext(); }, '멤버 해제');
-      if (includeGroupActive()) add('단체 사진 포함 +' + fmtNum(state.tagExtra), () => { state.includeGroup = false; renderTagRow(); recompute(); }, '단체 사진 포함 끄기');
-      if (tagFilterActive()) add('멤버 태그: ' + state.tagMembers.join(', ') + ' (' + (state.tagMode === 'or' ? '하나라도' : '모두 포함') + ')', () => { state.tagMembers = []; state.tagMode = 'and'; renderTagRow(); syncTagSheetMode(); recompute(); }, '멤버 태그 필터 해제');
       if (state.src) add('출처: #' + state.src, () => { state.src = ''; renderSourceStrip(); recompute(); }, '출처 해제');
       if (state.ver) add('버전: ' + (state.ver === 'solo' ? '단독' : state.ver), () => { state.ver = ''; renderVerStrip(); syncV1Toggle(); recompute(); }, '버전 해제');
-      if (state.kind !== defaultKindForScope()) add('종류: ' + (state.kind || '전체'), () => { state.kind = defaultKindForScope(); syncKindSeg(); recompute(); }, '종류 초기화');
       if (!state.hideV1) add('v1 표시 중', () => { state.hideV1 = true; savePrefs(); syncV1Toggle(); recompute(); }, 'v1 숨기기');
-      if (state.onlyFavs) add('💛 내 하트만', () => { state.onlyFavs = false; renderPresetStrip(); recompute(); }, '하트 필터 해제');
+      if (state.onlyFavs) add('내 하트만', () => { state.onlyFavs = false; renderPresetStrip(); recompute(); }, '하트 필터 해제');
     }
-    if (state.sameDay) add('📅 같은 날: ' + state.sameDay, () => { state.sameDay = ''; if (!state.kind && state.scope !== 'made' && state.tab !== 'favs') { state.kind = '사진'; syncKindSeg(); } recompute(); }, '같은 날 필터 해제');
-    if (state.timeRange) add('🕒 ' + timeRangeLabel(state.timeRange), () => { state.timeRange = ''; renderPresetStrip(); recompute(); }, '기간 해제');
-    if (state.bigOnly) add('🖼️ 4K·고용량', () => { state.bigOnly = false; renderPresetStrip(); recompute(); }, '고용량 필터 해제');
+    if (state.sameDay) add('같은 날: ' + state.sameDay, () => { state.sameDay = ''; if (!state.kind && state.scope !== 'made' && state.tab !== 'favs') { state.kind = '사진'; syncKindSeg(); } recompute(); }, '같은 날 필터 해제');
+    if (state.timeRange) add(timeRangeLabel(state.timeRange), () => { state.timeRange = ''; renderPresetStrip(); recompute(); }, '기간 해제');
+    if (state.bigOnly) add('4K·고용량', () => { state.bigOnly = false; renderPresetStrip(); recompute(); }, '고용량 필터 해제');
+    syncDeckMore();
     bar.textContent = '';
     if (!chips.length) { bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
@@ -2913,14 +2954,14 @@
     if (it.kind === '영상') {
       const play = document.createElement('span');
       play.className = 'tile-play-chip';
-      play.textContent = '▶ PLAY';
+      play.textContent = '▶';
       tile.appendChild(play);
     } else if (it.kind === '움짤') {
       const badge = document.createElement('span');
       if (isMadeItem(it)) {
         // v1.6: direct-made shorts are always marked so they cannot be mistaken for collected items (e.g. in Hearts)
         badge.className = 'tile-badge made-badge';
-        badge.textContent = '🎬 제작';
+        badge.textContent = '🎬';
       } else {
         const ext = extOf(it.name);
         const label = (ext === 'webp' || ext === 'gif' || ext === 'apng') ? ext.toUpperCase() : '움짤';
@@ -2930,18 +2971,14 @@
       tile.appendChild(badge);
     }
 
-    // v1.7: clear media badges — top-left source pill (or 🎬 v2 / 🎬 단독 for direct-made) + right size pill
+    // v1.9: quiet tiles — the source pill is always shown only for direct-made items (🎬 v2/단독) and appears
+    // on hover for everything else on desktop; the size pill and the per-tile save button are desktop-hover only.
     const madeIt = isMadeItem(it);
     const srcPill = document.createElement('span');
     srcPill.className = 'tile-src' + (madeIt ? ' made' : '');
     srcPill.textContent = madeIt ? ('🎬 ' + (it.ver === 'solo' ? '단독' : 'v2')) : ('#' + (it.src || classifySource(it.name) || '기타'));
     tile.appendChild(srcPill);
-    if (it.size) {
-      const sz = document.createElement('span');
-      sz.className = 'tile-size mono-num';
-      sz.textContent = fmtTileSize(it.size);
-      tile.appendChild(sz);
-    }
+    tile.setAttribute('aria-label', (it.name || '') + ' · ' + (it.kind || '') + (madeIt ? ' · 직접제작' : ''));
 
     if (isFav(it.id)) {
       const h = document.createElement('span');
@@ -3357,23 +3394,23 @@
     addStat('사진', fmtNum(ak['사진']));
     addStat('움짤', fmtNum(ak['움짤']));
     addStat('영상', fmtNum(ak['영상']));
-    addStat('🎬 직접제작', fmtNum(madeAll), 'made');
+    addStat('직접제작', fmtNum(madeAll), 'made');
     addStat('용량', (archiveBytes() / 1e9).toFixed(1) + ' GB');
 
-    // quick navigation cards (collected archive) + a separate direct-made entry
+    // quick navigation cards — v1.9: six equal calm tiles (3×2 on phones, 6 across on desktop) + one slim random banner
     const q = $('homeQuick'); q.textContent = '';
     const quick = [
-      { key: 'all', name: '수집 전체 보기', cnt: archTotal, ico: 'i-grid', cls: 'accent-white', wide: true },
-      { key: 'photo', name: '사진', cnt: ak['사진'], ico: 'i-image', cls: 'accent-blue' },
-      { key: 'anim', name: '움짤', cnt: ak['움짤'], ico: 'i-bolt', cls: 'accent-pink' },
-      { key: 'video', name: '영상', cnt: ak['영상'], ico: 'i-video', cls: 'accent-teal' },
+      { key: 'all', name: '전체 보기', cnt: archTotal, ico: 'i-grid', cls: '' },
+      { key: 'photo', name: '사진', cnt: ak['사진'], ico: 'i-image', cls: '' },
+      { key: 'anim', name: '움짤', cnt: ak['움짤'], ico: 'i-bolt', cls: '' },
+      { key: 'video', name: '영상', cnt: ak['영상'], ico: 'i-video', cls: '' },
+      { key: 'made', name: '직접제작 쇼츠', cnt: madeAll, ico: 'i-film', cls: '' },
       { key: 'favs', name: '즐겨찾기', cnt: favCount, ico: 'i-heart', cls: 'accent-pink' },
-      { key: 'made', name: '🎬 직접제작 쇼츠', cnt: madeAll, ico: 'i-film', cls: 'accent-purple span2' },
-      { key: 'random', name: '🎲 랜덤 감상', cnt: archTotal, ico: 'i-shuffle', cls: 'random-banner', banner: true },
+      { key: 'random', name: '랜덤 감상', cnt: archTotal, ico: 'i-shuffle', cls: '', banner: true },
     ];
     quick.forEach((it, i) => {
       const b = document.createElement('button'); b.type = 'button';
-      b.className = 'quick-card ' + it.cls + (it.wide ? ' wide' : '') + (it.banner ? ' banner' : '');
+      b.className = 'quick-card' + (it.cls ? ' ' + it.cls : '') + (it.banner ? ' random-banner banner' : '');
       b.dataset.q = it.key;
       b.style.setProperty('--i', String(i));
       b.setAttribute('aria-label', it.name + (it.banner ? ' — 무작위로 한 장씩 감상' : ' ' + fmtNum(it.cnt) + '개'));
@@ -3408,7 +3445,6 @@
         b.appendChild(mono);
         const img = document.createElement('img'); img.alt = ''; img.decoding = 'async'; b.appendChild(img);
         const scrim = document.createElement('span'); scrim.className = 'gc-scrim'; b.appendChild(scrim);
-        const tag = document.createElement('span'); tag.className = 'gc-made-tag'; tag.textContent = '🎬 직접제작 쇼츠'; b.appendChild(tag);
         const meta = document.createElement('span'); meta.className = 'gc-meta';
         const n1 = document.createElement('span'); n1.className = 'gc-name'; n1.textContent = mc.label;
         const n2 = document.createElement('span'); n2.className = 'gc-cnt mono-num'; n2.textContent = fmtNum(mc.n) + '개';
@@ -3601,6 +3637,8 @@
     $('groupRow').classList.toggle('hidden', favs);
     $('sourceRow').classList.toggle('hidden', favs);
     $('verRow').classList.toggle('hidden', favs);
+    const deck = $('filterDeck');
+    if (deck) deck.classList.toggle('favs-mode', favs); // v1.9: hearts tab keeps its quick filters visible
     if (favs) { $('memberRow').classList.add('hidden'); renderPresetStrip(); }
     else { renderMemberStrip(); applyDeckScope(); }
     $('heroWrap').classList.toggle('hidden', favs);
@@ -3654,7 +3692,6 @@
       img.alt = c.label; img.decoding = 'async';
       b.appendChild(img);
       const scrim = document.createElement('div'); scrim.className = 'scrim'; b.appendChild(scrim);
-      const tag = document.createElement('div'); tag.className = 'made-col-tag'; tag.textContent = '🎬 직접제작 쇼츠'; b.appendChild(tag);
       const meta = document.createElement('div'); meta.className = 'meta';
       const n1 = document.createElement('div'); n1.className = 'grp-name'; n1.textContent = (c.label || '').replace(/^[^\w가-힣]+/u, '').trim() || c.label;
       const n2 = document.createElement('div'); n2.className = 'col-sub'; n2.textContent = c.sub || '';
@@ -3715,7 +3752,7 @@
   }
 
   /* ───────────────────────────── search ───────────────────────────── */
-  function syncSearchClear() { const c = $('searchClear'); if (c) c.style.display = $('searchInput').value ? '' : 'none'; }
+  function syncSearchClear() { const c = $('searchClear'); if (c) c.style.display = $('searchInput').value ? 'inline-flex' : 'none'; }
 
   function exitSearchMode(refresh) {
     state.searchMode = false; state.q = ''; state.searchRun++;
@@ -4374,7 +4411,7 @@
     renderSlide();
     if (!lbHintShown && !keepSlide && ('ontouchstart' in window)) {
       const it = currentItem();
-      if (it && mediaType(it) !== 'video') { lbHintShown = true; toast('🤏 두 손가락으로 확대 · 두 번 탭하면 2.5배 · 확대 후 한 손가락 이동', 2800); }
+      if (it && mediaType(it) !== 'video') { lbHintShown = true; toast('두 손가락으로 확대 · 두 번 탭 2.5배 · 확대 후 한 손가락 이동', 2800); }
     }
     if (keepSlide) {
       const img = $('lbImg');
@@ -4398,17 +4435,17 @@
     const madeIt = isMadeItem(it);
     const srcName = it.src || classifySource(it.name) || '기타';
     $('lbTitle').textContent = it.name || '';
-    $('lbSub').textContent = `${it.grp || '-'} · ${it.mem || '-'} · ${madeIt ? '🎬 직접제작' : '수집'} · ${md ? '📅 ' + md : '날짜 없음'}`;
-    // v1.7: clear badge row — source · media date · size · kind · made version
+    // v1.9: short path line (group · member), the date/source/size live together in the one meta line below
+    $('lbSub').textContent = [(it.grp || ''), (it.mem || '')].filter((s) => s && s !== '-').join(' · ') + (madeIt ? ' · 직접제작' : '');
     const bd = $('lbBadges');
     if (bd) {
       const chips = [
         ['#' + srcName, 'src'],
-        [md ? '📅 ' + md : '📅 날짜 없음', 'date'],
+        [md || '날짜 없음', 'date'],
         [fmtSize(it.size), 'size'],
         [it.kind || '-', 'kind'],
       ];
-      if (madeIt) chips.push([it.ver === 'solo' ? '🎬 단독' : '🎬 v2', 'made']);
+      if (madeIt) chips.push([it.ver === 'solo' ? '단독 제작' : '직접제작 v2', 'made']);
       if (it.ver === 'v1') chips.push(['v1 구형', 'v1']);
       bd.innerHTML = chips.map((c) => '<span class="lb-badge ' + c[1] + '">' + escapeHtml(c[0]) + '</span>').join('');
     }
@@ -4950,7 +4987,7 @@
     $('searchClear').onclick = () => { sInput.value = ''; syncSearchClear(); if (state.searchMode) exitSearchMode(true); sInput.focus(); };
 
     // Filter deck
-    qsa('#scopeSeg button').forEach((b) => { b.onclick = () => switchScope(b.dataset.scope); });
+    if ($('scopeBtn')) $('scopeBtn').onclick = openScopeMenu;
     qsa('#kindSeg button').forEach((b) => {
       b.onclick = () => { state.kind = b.dataset.kind || ''; syncKindSeg(); recompute(); };
     });
@@ -4959,6 +4996,12 @@
     $('sortBtn').onclick = openSortMenu;
     $('densityBtn').onclick = openDensityMenu;
     $('v1Toggle').onclick = () => { state.hideV1 = !state.hideV1; savePrefs(); syncV1Toggle(); toast(state.hideV1 ? 'v1 구형 숨김' : 'v1 구형 표시'); recompute(); };
+    if ($('deckMoreBtn')) $('deckMoreBtn').onclick = () => {
+      const deck = $('filterDeck');
+      if (!deck) return;
+      deck.classList.toggle('more-open');
+      syncDeckMore();
+    };
 
     // Hero
     $('heroBest').onclick = () => setSort('largest');
@@ -5599,5 +5642,7 @@
     jumpToMonth, computeMonthBuckets, updateMonthJumpActive, showSameDayFromLightbox, renderMonthJump, fmtTileSize, renderGridFrom, fmtSizeDec,
     // v1.8 additions — 단체 multi-member tags
     Tags, renderTagRow, openTagSheet, renderTagSheetOptions, renderLightboxTags, jumpToTagMember, onTagsReady, tagViewContext,
-    tagFilterActive, includeGroupActive, groupTagMemberCounts, scheduleTagsLoad, isRealMemberName };
+    tagFilterActive, includeGroupActive, groupTagMemberCounts, scheduleTagsLoad, isRealMemberName,
+    // v1.9 additions
+    openScopeMenu, syncDeckMore, syncSearchClear };
 })();

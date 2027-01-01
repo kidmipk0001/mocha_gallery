@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>모카 갤러리</title>
 <meta name="description" content="내 Google 드라이브의 비공개 인덱스로 사진·움짤·영상을 보는 개인 갤러리 PWA">
-<meta name="theme-color" content="#000000">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.8.0&b=1">
+<link rel="stylesheet" href="app.css?v=1.9.0&b=1">
 </head>
 <body>
 
@@ -42,26 +43,26 @@
 </svg>
 
 <header class="topbar">
-  <div class="topbar-row">
-    <div>
+  <div class="topbar-in">
+    <div class="brand-block">
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.8.0</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.9.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="homeBtn" aria-label="홈" title="홈"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg></button>
       <button class="icon-btn" id="settingsBtn" aria-label="설정" title="설정 · Google 로그인"><span class="dot" id="authDot"></span><svg class="glyph" aria-hidden="true"><use href="#i-settings"></use></svg></button>
-      <button class="icon-btn" id="statsBtn" aria-label="통계"><svg class="glyph" aria-hidden="true"><use href="#i-stats"></use></svg></button>
-      <button class="icon-btn" id="searchToggle" aria-label="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg></button>
-      <button class="icon-btn" id="shuffleTop" aria-label="랜덤 감상" title="🎲 랜덤 감상"><svg class="glyph" aria-hidden="true"><use href="#i-shuffle"></use></svg></button>
+      <button class="icon-btn" id="statsBtn" aria-label="통계" title="통계"><svg class="glyph" aria-hidden="true"><use href="#i-stats"></use></svg></button>
+      <button class="icon-btn" id="searchToggle" aria-label="검색" title="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg></button>
+      <button class="icon-btn" id="shuffleTop" aria-label="랜덤 감상" title="랜덤 감상"><svg class="glyph" aria-hidden="true"><use href="#i-shuffle"></use></svg></button>
     </div>
   </div>
   <div class="search-wrap" id="searchWrap">
-    <input class="search-input" id="searchInput" type="search" inputmode="search" enterkeyhint="search" placeholder="멤버 · 그룹 · 파일명 · 행사 검색 (예: AAA, 컴백)" autocomplete="off">
-    <button class="icon-btn" id="searchClear" type="button" aria-label="검색어 지우기" style="display:none;min-width:34px;padding:0 9px;opacity:.72;">×</button>
-    <button class="icon-btn" id="searchGo" type="button">검색</button>
+    <input class="search-input" id="searchInput" type="search" inputmode="search" enterkeyhint="search" placeholder="멤버 · 그룹 · 파일명 · 행사 검색" autocomplete="off">
+    <button class="icon-btn search-clear" id="searchClear" type="button" aria-label="검색어 지우기">✕</button>
+    <button class="icon-btn search-go" id="searchGo" type="button">검색</button>
   </div>
 </header>
 
@@ -94,7 +95,7 @@
   </div>
   <div class="home-quick" id="homeQuick" aria-label="빠른 탐색"></div>
   <div class="home-sec-hdr" id="madeSecHdr">
-    <div class="home-sec-title">🎬 직접제작 쇼츠</div>
+    <div class="home-sec-title">직접제작 쇼츠</div>
     <div class="home-sec-sub mono-num" id="madeSecSub"></div>
   </div>
   <div class="home-made" id="homeMade"></div>
@@ -111,13 +112,12 @@
       <img class="hero-bg" id="heroBg" alt="" draggable="false">
       <div class="hero-scrim"></div>
       <div class="hero-content">
-        <div style="min-width:0;">
-          <div class="hero-kicker">MOCHA GALLERY</div>
+        <div class="hero-text">
           <div class="hero-title" id="heroTitle">갤러리</div>
           <div class="hero-sub mono-num" id="heroSub"></div>
         </div>
         <div class="hero-actions">
-          <button class="hero-btn" id="heroBest" type="button" title="원본 용량 큰 순으로 정렬">용량순</button>
+          <button class="hero-btn hero-best" id="heroBest" type="button" title="원본 용량 큰 순으로 정렬">용량순</button>
           <button class="hero-btn primary" id="heroSlide" type="button">슬라이드</button>
         </div>
       </div>
@@ -126,11 +126,8 @@
 
   <div class="filter-deck" id="filterDeck">
     <div class="cat-row scope-row" id="scopeRow">
-      <span class="cat-lbl">구분</span>
-      <div class="scope-seg" id="scopeSeg" role="tablist" aria-label="수집 아카이브 / 직접제작 쇼츠 구분">
-        <button type="button" data-scope="archive" class="active"><span class="sc-nm">수집 아카이브</span><span class="sc-cnt mono-num">—</span></button>
-        <button type="button" data-scope="made"><span class="sc-nm">🎬 직접제작</span><span class="sc-cnt mono-num">—</span></button>
-      </div>
+      <button class="scope-btn" id="scopeBtn" type="button" aria-haspopup="menu" aria-label="보기 범위 — 수집 아카이브 또는 직접제작 쇼츠"><span class="sc-nm">수집 아카이브</span><span class="sc-cnt mono-num">—</span><span class="sc-caret" aria-hidden="true">▾</span></button>
+      <div class="scope-seg" id="scopeSeg" role="tablist" aria-label="수집 아카이브 / 직접제작 쇼츠 구분" hidden></div>
     </div>
     <div class="cat-row" id="groupRow">
       <span class="cat-lbl">그룹</span>
@@ -140,24 +137,29 @@
       <span class="cat-lbl">멤버</span>
       <div class="strip" id="memberStrip"></div>
     </div>
-    <div class="cat-row hidden" id="tagRow">
+    <div class="cat-row hidden tag-row" id="tagRow">
       <span class="cat-lbl">태그</span>
       <div class="tag-tools" id="tagTools"></div>
     </div>
-    <div class="cat-row" id="sourceRow">
-      <span class="cat-lbl">출처</span>
-      <div class="strip" id="sourceStrip"></div>
+    <div class="deck-more" id="deckMore">
+      <div class="cat-row" id="sourceRow">
+        <span class="cat-lbl">출처</span>
+        <div class="strip" id="sourceStrip"></div>
+      </div>
+      <div class="cat-row ver-row" id="verRow">
+        <span class="cat-lbl">버전</span>
+        <div class="strip" id="verStrip"></div>
+        <button class="chip toggle-chip active" id="v1Toggle" type="button" title="v1 구형 자료 숨기기">v1 숨김</button>
+      </div>
+      <div class="cat-row preset-row" id="presetRow">
+        <span class="cat-lbl">빠른</span>
+        <div class="strip" id="presetStrip"></div>
+      </div>
     </div>
-    <div class="cat-row ver-row" id="verRow">
-      <span class="cat-lbl">버전</span>
-      <div class="strip" id="verStrip"></div>
-      <button class="chip toggle-chip active" id="v1Toggle" type="button" title="v1 구형 자료 숨기기">v1 숨김</button>
-    </div>
-    <div class="cat-row preset-row" id="presetRow">
-      <span class="cat-lbl">빠른</span>
-      <div class="strip" id="presetStrip"></div>
-    </div>
-    <div class="subbar">
+    <button class="deck-more-btn" id="deckMoreBtn" type="button" aria-expanded="false" aria-controls="deckMore">
+      <span id="deckMoreTxt">출처 · 빠른 필터 더보기</span><span class="dm-caret" aria-hidden="true">▾</span>
+    </button>
+    <div class="deck-controls">
       <div class="seg" id="kindSeg">
         <button data-kind="사진" type="button" class="active">사진</button>
         <button data-kind="움짤" type="button">움짤</button>
@@ -181,7 +183,7 @@
     <span id="loadTxt"></span>
   </div>
 
-  <div class="section-meta">
+  <div class="section-meta" id="sectionMeta">
     <div class="section-title" id="sectionTitle">보관함</div>
     <div class="section-count mono-num" id="sectionCount"></div>
   </div>
@@ -247,17 +249,17 @@
 <div class="sheet-backdrop" id="ctxSheet">
   <div class="ctx-popover" id="ctxPopover">
     <div class="ctx-head">
-      <img id="ctxThumb" alt="" style="width:28px;height:36px;object-fit:cover;object-position:center 18%;border-radius:6px;background:rgba(255,255,255,0.08);flex-shrink:0;">
-      <div style="min-width:0;flex:1;">
-        <div id="ctxName" style="font-size:11px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
-        <div id="ctxSub" class="mono-num" style="font-size:9.5px;opacity:0.62;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+      <img id="ctxThumb" alt="">
+      <div class="ctx-txt">
+        <div id="ctxName" class="ctx-name"></div>
+        <div id="ctxSub" class="ctx-sub mono-num"></div>
       </div>
     </div>
-    <button class="ctx-item" id="ctxFav" type="button"><span>하트 담기</span><span>♥</span></button>
-    <button class="ctx-item" id="ctxDl" type="button" style="color:#5ac8fa;"><span>원본 고화질 저장</span><span>↓</span></button>
-    <button class="ctx-item" id="ctxHero" type="button"><span>히어로 대표 지정</span><span>★</span></button>
-    <button class="ctx-item" id="ctxSelect" type="button"><span>다중 선택 시작</span><span>☑</span></button>
-    <button class="ctx-item" id="ctxOpen" type="button"><span>크게 보기</span><span>↗</span></button>
+    <button class="ctx-item" id="ctxFav" type="button"><span>하트 담기</span><span class="ci-ico">♥</span></button>
+    <button class="ctx-item" id="ctxDl" type="button"><span>원본 고화질 저장</span><span class="ci-ico acc">↓</span></button>
+    <button class="ctx-item" id="ctxHero" type="button"><span>히어로 대표 지정</span><span class="ci-ico">★</span></button>
+    <button class="ctx-item" id="ctxSelect" type="button"><span>다중 선택 시작</span><span class="ci-ico">☑</span></button>
+    <button class="ctx-item" id="ctxOpen" type="button"><span>크게 보기</span><span class="ci-ico">↗</span></button>
   </div>
 </div>
 
@@ -341,7 +343,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.8.0</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.9.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -424,6 +426,17 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v1.9.0 <span class="ver-pill" style="margin-left:4px;">디자인 · UI · 시안성 전면 개편</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🌗 라이트 · 다크 듀얼 테마</b>: 시스템 설정(<code>prefers-color-scheme</code>)을 따라 밝은 화면에서는 밝은 테마, 어두운 화면에서는 OLED 블랙 테마로 자동 전환돼요. 라이트 테마는 밝은 회색 배경 · 흰 카드 · 진한 글자로, 사진이 묻히지 않게 대비와 여백을 새로 잡았어요(사진을 크게 보는 라이트박스와 커버 카드는 두 테마 모두 검정 바탕).</li>
+        <li><b>🔤 읽히는 타이포 · 대비</b>: 본문·보조·캡션 글자를 모두 WCAG AA(4.5:1 이상)로 올리고, 숫자는 <code>tabular-nums</code>, 제목은 큰 굵기 한 단계로 정리했어요. 작은 회색 글씨·반투명 숫자로 안 보이던 부분을 없앴어요.</li>
+        <li><b>🧹 가벼워진 상단 · 필터</b>: 톱바를 얇게 압축하고 아이콘 버튼 터치 영역을 44px로 키웠어요. 라이브러리 히어로를 낮은 커버 카드로 줄이고, <b>출처·버전·빠른 필터</b>는 <b>필터 더보기 ▾</b> 한 줄로 접었어요(데스크톱은 펼침). 반복되던 섹션 제목 줄을 없애고 개수는 히어로에 합쳤어요 — 첫 화면부터 <b>사진이 바로 보여요</b>.</li>
+        <li><b>👥 단체 태그 UI 정리</b>: 멤버 보기의 <b>단체 사진 포함</b>은 스위치 한 줄로, <b>▾ 멤버 태그</b> 시트는 ✓ 체크 칩 · 모두 포함/하나라도 세그먼트 · 완료 버튼에 현재 결과 장수를 표시해요. 라이트박스 인물 칩은 44px 터치 영역으로 키웠어요.</li>
+        <li><b>🖼️ 사진이 주인공</b>: 그리드에서 출처·용량 배지와 저장 버튼을 걷어내 썸네일을 깨끗하게 하고(출처·용량은 라이트박스와 정보 패널에 그대로 있음), 라이트박스는 순검정 배경에 제목 · 한 줄 메타 · 버튼 3개로 정리했어요. 모바일은 좌우 스와이프에 집중하고 화살표는 데스크톱에서만 보여줘요.</li>
+        <li><b>🧱 일관된 부품</b>: 버튼 · 칩 · 시트 · 카드 · 스켈레톤의 모서리·간격·그림자·아이콘 굵기를 토큰으로 통일하고, 320px 소형 화면에서는 하단 탭을 꽉 찬 바 형태로 바꿔 잘림을 없앴어요. 서비스워커 캐시를 <code>mg-pwa-v1.9.0</code>으로 올렸어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.8.0 <span class="ver-pill" style="margin-left:4px;">단체 다중 인물 태그 · 28,700건</span></div>
@@ -538,7 +551,7 @@
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="사진 보기">
   <div class="lb-top">
     <button class="lb-btn" id="lbClose" type="button" aria-label="닫기"><svg class="glyph" aria-hidden="true"><use href="#i-x"></use></svg></button>
-    <div class="mono-num" id="lbCounter" style="font-size:12.5px;font-weight:700;color:rgba(255,255,255,0.78);"></div>
+    <div class="mono-num" id="lbCounter"></div>
     <div class="lb-top-right">
       <button class="lb-btn" id="lbHd" type="button" aria-label="HD 화질 전환" title="1600 ↔ 2048 HD">HD</button>
       <button class="lb-btn" id="lbSetHero" type="button" aria-label="대표사진 지정" title="히어로 카드 대표사진으로 지정">대표</button>
@@ -569,7 +582,7 @@
     <div class="lb-title" id="lbTitle"></div>
     <div class="lb-sub" id="lbSub"></div>
     <div class="lb-actions">
-      <button class="lb-cta ghost lb-same" id="lbSameDay" type="button" title="이 미디어의 날짜와 같은 날짜 미디어만 모아보기">📅 같은 날</button>
+      <button class="lb-cta ghost lb-same" id="lbSameDay" type="button" title="이 미디어의 날짜와 같은 날짜 미디어만 모아보기">같은 날</button>
       <a class="lb-cta ghost" id="lbOpenDrive" href="#" target="_blank" rel="noopener">드라이브 열기</a>
       <button class="lb-cta" id="lbDlBlob" type="button">원본 저장</button>
     </div>
@@ -594,6 +607,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.8.0&b=1" defer></script>
+<script src="app.js?v=1.9.0&b=1" defer></script>
 </body>
 </html>

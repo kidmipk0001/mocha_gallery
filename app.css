@@ -352,7 +352,6 @@ body.offline-on .lb-top { padding-top: calc(48px + var(--safe-t)); }
 .scope-btn .sc-caret { font-size: 11px; color: var(--text-3); }
 .scope-btn.made { color: var(--text); }
 .scope-btn:active { transform: scale(0.98); }
-.scope-seg { display: none; }
 
 /* collapsible secondary filters (출처 · 버전 · 빠른) */
 .deck-more { display: none; }

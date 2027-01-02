@@ -1,8 +1,8 @@
 /* 모카 갤러리 PWA — Service Worker (app shell only; media and Drive API are never cached here)
- * v1.9.1: network-first shell + automatic update flow (SKIP_WAITING message listener, clients.claim).
- * The page registers with { updateViaCache: 'none' } and reloads once on controllerchange. */
-const VERSION = 'mg-pwa-v1.9.1';
-const SHELL = ['./', './index.html', './app.css?v=1.9.1&b=1', './app.js?v=1.9.1&b=1', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+ * v2.0.0: network-first shell + one-tap update flow — a newly installed worker WAITS until the page's update
+ * banner button posts SKIP_WAITING (no abrupt auto swap), then clients.claim() and one guarded reload. */
+const VERSION = 'mg-pwa-v2.0.0';
+const SHELL = ['./', './index.html', './app.css?v=2.0.0&b=1', './app.js?v=2.0.0&b=1', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('message', (event) => {
   const data = event.data || {};
@@ -21,7 +21,8 @@ self.addEventListener('install', (event) => {
         if (res && res.ok) await cache.put(url, res);
       } catch (_) {}
     }));
-    await self.skipWaiting();
+    // v2.0: do NOT skipWaiting here — the waiting worker is applied only when the user taps the update banner
+    // (or the page decides it is a safe moment). First installs activate immediately on their own.
   })());
 });
 

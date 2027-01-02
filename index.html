@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=1.9.1&b=1">
+<link rel="stylesheet" href="app.css?v=2.0.0&b=1">
 </head>
 <body>
 
@@ -47,22 +47,17 @@
     <div class="brand-block">
       <div class="brand-row">
         <h1 class="brand-title" id="brandTitle" role="button" tabindex="0" title="홈으로">모카 갤러리</h1>
-        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v1.9.1</button>
+        <button class="ver-pill mono-num" id="verBtn" title="아카이브 통계">v2.0.0</button>
       </div>
       <div class="brand-sub" id="totalSub">인덱스 불러오는 중…</div>
     </div>
     <div class="top-actions">
       <button class="icon-btn" id="homeBtn" aria-label="홈" title="홈"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg></button>
+      <button class="icon-btn" id="favTop" aria-label="하트 보관함" title="하트 보관함"><svg class="glyph" aria-hidden="true"><use href="#i-heart"></use></svg></button>
       <button class="icon-btn" id="settingsBtn" aria-label="설정" title="설정 · Google 로그인"><span class="dot" id="authDot"></span><svg class="glyph" aria-hidden="true"><use href="#i-settings"></use></svg></button>
       <button class="icon-btn" id="statsBtn" aria-label="통계" title="통계"><svg class="glyph" aria-hidden="true"><use href="#i-stats"></use></svg></button>
-      <button class="icon-btn" id="searchToggle" aria-label="검색" title="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg></button>
       <button class="icon-btn" id="shuffleTop" aria-label="랜덤 감상" title="랜덤 감상"><svg class="glyph" aria-hidden="true"><use href="#i-shuffle"></use></svg></button>
     </div>
-  </div>
-  <div class="search-wrap" id="searchWrap">
-    <input class="search-input" id="searchInput" type="search" inputmode="search" enterkeyhint="search" placeholder="멤버 · 그룹 · 파일명 · 행사 검색" autocomplete="off">
-    <button class="icon-btn search-clear" id="searchClear" type="button" aria-label="검색어 지우기">✕</button>
-    <button class="icon-btn search-go" id="searchGo" type="button">검색</button>
   </div>
 </header>
 
@@ -78,6 +73,13 @@
   <span class="ob-dot" aria-hidden="true"></span>
   <span class="ob-txt">오프라인 상태예요 — 캐시된 목록은 보이지만 사진·원본은 인터넷에 연결되면 불러와요</span>
   <button class="ob-btn" id="offlineRetry" type="button">다시 확인</button>
+</div>
+
+<!-- v2.0: PWA update banner — one tap applies the waiting service worker and reloads -->
+<div class="update-banner" id="updateBanner" role="status" aria-live="polite">
+  <span class="ub-dot" aria-hidden="true"></span>
+  <span class="ub-txt" id="updateTxt">새 버전이 준비됐어요</span>
+  <button class="ub-btn" id="updateBtn" type="button">지금 새로고침</button>
 </div>
 
 <!-- Home (v1.4): the default landing screen -->
@@ -189,13 +191,59 @@
   <div class="grid" id="grid"></div>
 </main>
 
+<section class="search-view" id="searchView" aria-label="검색">
+  <div class="sv-inner">
+    <div class="view-title">검색 <small id="svHintTop">통합 검색 · 조건 필터</small></div>
+    <div class="sv-bar" role="search">
+      <svg class="glyph sv-ico" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input class="sv-input" id="svInput" type="search" inputmode="search" enterkeyhint="search" placeholder="멤버 · 그룹 · 파일명 · 행사 검색" autocomplete="off" aria-label="검색어">
+      <button class="sv-clear" id="svClear" type="button" aria-label="검색어 지우기" hidden>✕</button>
+      <button class="sv-go" id="svGo" type="button">검색</button>
+    </div>
+    <div class="sv-filters" id="svFilters" role="group" aria-label="통합 필터">
+      <button class="sv-fbtn" id="svGrpBtn" data-f="grp" type="button" aria-haspopup="menu">그룹 ▾</button>
+      <button class="sv-fbtn" id="svMemBtn" data-f="mem" type="button" aria-haspopup="menu">멤버 ▾</button>
+      <button class="sv-fbtn" id="svSrcBtn" data-f="src" type="button" aria-haspopup="menu">출처 ▾</button>
+      <button class="sv-fbtn" id="svKindBtn" data-f="kind" type="button" aria-haspopup="menu">종류 ▾</button>
+      <button class="sv-fbtn" id="svPeriodBtn" data-f="period" type="button" aria-haspopup="menu">기간 ▾</button>
+      <button class="sv-fbtn" id="svQualBtn" data-f="qual" type="button" aria-haspopup="menu">화질 ▾</button>
+    </div>
+    <div class="sv-active hidden" id="svActive" aria-label="선택한 조건"></div>
+    <div class="sv-section hidden" id="svRecentSec">
+      <div class="sv-h"><span>최근 검색</span><button class="sv-more" id="svRecentClear" type="button">지우기</button></div>
+      <div class="sv-chips" id="svRecent"></div>
+    </div>
+    <div class="sv-section">
+      <div class="sv-h"><span>빠른 조건</span></div>
+      <div class="sv-chips" id="svQuick"></div>
+    </div>
+    <div class="sv-section">
+      <div class="sv-h"><span>그룹에서 찾기</span><small class="mono-num" id="svGrpCount"></small></div>
+      <div class="sv-groups" id="svGroups"></div>
+    </div>
+    <div class="sv-hint" id="svHint">검색어 없이 그룹 · 멤버 · 출처 · 기간 · 화질 · 종류 조건만 골라 검색할 수도 있어요. 결과는 최신 400건까지 보여줘요.</div>
+  </div>
+</section>
+
 <section class="albums-view" id="albumsView">
-  <div class="view-title">전체 그룹 앨범 <small id="albumCount"></small></div>
+  <div class="view-head">
+    <div class="view-title">앨범 <small id="albumCount"></small></div>
+  </div>
+  <div class="alb-seg" id="albSeg" role="tablist" aria-label="앨범 보기">
+    <button type="button" data-seg="groups" class="active" role="tab" aria-selected="true">그룹 앨범</button>
+    <button type="button" data-seg="cols" role="tab" aria-selected="false">컬렉션</button>
+  </div>
   <div class="album-grid" id="albumGrid"></div>
 </section>
 
 <section class="collections-view" id="collectionsView">
-  <div class="view-title">컬렉션 <small id="colCount"></small></div>
+  <div class="view-head">
+    <div class="view-title">앨범 <small id="colCount"></small></div>
+  </div>
+  <div class="alb-seg" id="albSeg2" role="tablist" aria-label="앨범 보기">
+    <button type="button" data-seg="groups" role="tab" aria-selected="false">그룹 앨범</button>
+    <button type="button" data-seg="cols" class="active" role="tab" aria-selected="true">컬렉션</button>
+  </div>
   <div class="col-sec-hdr">
     <div>🎬 직접제작 쇼츠</div>
     <small class="mono-num" id="madeColSub"></small>
@@ -236,13 +284,18 @@
   </div>
 </div>
 
-<nav class="dock" aria-label="탭">
-  <button data-tab="home" class="active" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg>홈</button>
-  <button data-tab="library" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-image"></use></svg>보관함</button>
-  <button data-tab="albums" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-grid"></use></svg>앨범</button>
-  <button data-tab="collections" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-layers"></use></svg>컬렉션</button>
-  <button data-tab="favs" type="button"><svg class="glyph" aria-hidden="true"><use href="#i-heart"></use></svg>하트</button>
+<nav class="dock" id="dock" aria-label="탭">
+  <button data-tab="home" class="active" type="button" aria-label="홈"><svg class="glyph" aria-hidden="true"><use href="#i-home"></use></svg><span>홈</span></button>
+  <button data-tab="library" type="button" aria-label="포토"><svg class="glyph" aria-hidden="true"><use href="#i-image"></use></svg><span>포토</span></button>
+  <button data-tab="albums" type="button" aria-label="앨범"><svg class="glyph" aria-hidden="true"><use href="#i-grid"></use></svg><span>앨범</span></button>
+  <button data-tab="search" type="button" aria-label="검색"><svg class="glyph" aria-hidden="true"><use href="#i-search"></use></svg><span>검색</span></button>
 </nav>
+
+<!-- v2.0: Apple Photos-style vertical date scrubber (dragged along the right edge to jump months) -->
+<div class="date-scrub hidden" id="dateScrub" role="slider" tabindex="0" aria-label="날짜 스크러버" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="">
+  <div class="ds-dots" id="dsDots" aria-hidden="true"></div>
+  <div class="ds-bubble" id="dsBubble" aria-hidden="true"></div>
+</div>
 
 <!-- Long-press floating context popover -->
 <div class="sheet-backdrop" id="ctxSheet">
@@ -342,7 +395,7 @@
 
     <div class="set-sec">
       <div class="set-h">🔄 앱 업데이트</div>
-      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v1.9.1</b></div>
+      <div class="kv"><span>앱 버전</span><b class="mono-num" id="appVerTxt">v2.0.0</b></div>
       <div class="kv"><span>서비스 워커</span><b id="swStateTxt">확인 중…</b></div>
       <div class="set-row" style="margin-top:10px;">
         <button class="set-btn" id="checkUpdateBtn" type="button">업데이트 확인</button>
@@ -425,6 +478,18 @@
     <div class="sheet-hdr">
       <div class="sheet-title">업데이트 내역</div>
       <button class="icon-btn" data-close="changelogSheet" type="button">닫기</button>
+    </div>
+    <div class="set-sec">
+      <div class="set-h">v2.0.0 <span class="ver-pill" style="margin-left:4px;">네이티브 갤러리급 전면 업그레이드</span></div>
+      <ul class="steps" style="margin-top:4px;">
+        <li><b>🪟 스크롤 반응형 글래스 헤더 · 새 4탭 독</b>: 스크롤하면 상단 헤더가 54px → 44px로 접히며 블러 유리 바탕과 얇은 경계가 살아나요. 하단 탭은 <b>홈 · 포토 · 앨범 · 검색</b> 4탭(각 버튼 52px 터치 영역)으로 정리하고, <b>앨범</b> 안에서 <b>그룹 앨범 ↔ 컬렉션</b> 세그먼트로 오가요. 하트 보관함은 상단 ♥ 버튼과 홈의 즐겨찾기 카드로 들어가요.</li>
+        <li><b>🗓️ 월·일 타임라인 + 날짜 스크러버</b>: 미디어 날짜 정렬에서 <b>2026년 12월</b> 월 구분선과 <b>12월 24일 · 목 · 32장</b> 일 헤더로 애플 포토·삼성 갤러리처럼 묶어 보여줘요. 오른쪽 가장자리 <b>날짜 스크러버</b>를 위아래로 끌면 달을 따라 즉시 이동하고, 월별 점프 칩도 그대로 남아 있어요.</li>
+        <li><b>🔎 통합 검색 탭</b>: 검색어 하나에 <b>그룹 · 멤버 · 출처 · 종류 · 기간 · 화질</b> 조건을 <code>▾</code> 메뉴 + <code>✓</code> 체크로 조합해요. 검색어 없이 조건만으로도 찾고, 최근 검색·빠른 조건·그룹 바로가기가 있어요.</li>
+        <li><b>🖼️ 고화질 2K·4K 필터</b>: 파일명의 2K/QHD/1440p/2560·4K/UHD/2160p/3840 표기와 20MB 이상 원본을 <b>고화질 2K·4K</b> 빠른 필터로 모아요. 통합 검색의 <b>화질</b> 메뉴에서는 <b>4K만 · 2K·QHD 이상 · 고용량(20MB+·4K)</b>을 골라요. 기간은 미디어 날짜(최근 1·3·6개월·1년)와 수집일(1·7·30일) 기준을 둘 다 지원해요.</li>
+        <li><b>⚡ 가상 스크롤 윈도우</b>: 목록이 길어져도 화면 주변 타일만 이미지·버튼·옵저버를 유지하고, 멀어진 타일은 같은 자리의 경량 자리표시자로 바꿔 이미지 노드 수를 제한해요(되돌아오면 캐시로 즉시 복원).</li>
+        <li><b>✨ 카드 → 라이트박스 전환 · 스와이프 다운 닫기</b>: 누른 타일 위치에서 사진이 부드럽게 확대되어 열리고, 아래로 끌면 배경이 옅어지며 닫혀요. 핀치 줌 1x~4x·더블탭 2.5배·확대 패닝·±1/±2 이웃 프리로드(480px 미리보기 → 1600/2048 크로스페이드)를 유지·보강했어요.</li>
+        <li><b>🔄 PWA 업데이트 안내 배너</b>: 새 버전이 준비되면 화면 위에 <b>지금 새로고침</b> 배너가 떠서 1탭으로 새 서비스워커를 적용해요. 서비스워커 캐시를 <code>mg-pwa-v2.0.0</code>으로 올렸어요.</li>
+      </ul>
     </div>
     <div class="set-sec">
       <div class="set-h">v1.9.1 <span class="ver-pill" style="margin-left:4px;">썸네일 화질 · 불러오기 전면 개선</span></div>
@@ -617,6 +682,6 @@
 
 <!-- Google Identity Services (token client, PKCE-style implicit access token for browser apps) -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=1.9.1&b=1" defer></script>
+<script src="app.js?v=2.0.0&b=1" defer></script>
 </body>
 </html>
